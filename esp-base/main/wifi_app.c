@@ -1,17 +1,22 @@
 #include "wifi_app.h"
 
+#include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
-#include "freertos/event_groups.h"
-#include "esp_system.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
+#include "esp_netif.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "WIFI_APP";
 
-static bool s_connected = false;
+static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
+static wifi_app_snapshot_t s_state;
+static bool s_ever_connected;
+static int64_t s_connected_since_us;
+static uint32_t s_ipv4;
 static char s_ip_str[16] = "0.0.0.0";
 static int s_retry_num = 0;
 #define MAXIMUM_RETRY 10
@@ -39,15 +44,34 @@ static void log_disconnect_reason(uint8_t reason)
 static void event_handler(void* arg, esp_event_base_t event_base,
                             int32_t event_id, void* event_data)
 {
+    (void)arg;
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
         ESP_LOGI(TAG, "Connecting to AP...");
+    } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED) {
+        portENTER_CRITICAL(&s_state_lock);
+        s_state.associated = true;
+        portEXIT_CRITICAL(&s_state_lock);
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
-        wifi_event_sta_disconnected_t* event = (wifi_event_sta_disconnected_t*) event_data;
-        s_connected = false;
-        strncpy(s_ip_str, "0.0.0.0", sizeof(s_ip_str));
+        const wifi_event_sta_disconnected_t* event = event_data;
+        const uint8_t reason = event != NULL ? event->reason : 0;
+        portENTER_CRITICAL(&s_state_lock);
+        if (s_state.associated) {
+            ++s_state.disconnects_total;
+        } else {
+            ++s_state.connection_failures_total;
+        }
+        s_state.associated = false;
+        s_state.connected = false;
+        s_state.gateway_ipv4 = 0;
+        s_state.last_disconnect_reason = reason;
+        ++s_state.connection_generation;
+        s_connected_since_us = 0;
+        s_ipv4 = 0;
+        memcpy(s_ip_str, "0.0.0.0", sizeof("0.0.0.0"));
+        portEXIT_CRITICAL(&s_state_lock);
 
-        log_disconnect_reason(event->reason);
+        log_disconnect_reason(reason);
 
         if (s_retry_num < MAXIMUM_RETRY) {
             esp_wifi_connect();
@@ -57,11 +81,43 @@ static void event_handler(void* arg, esp_event_base_t event_base,
             ESP_LOGW(TAG, "Failed to connect to AP after maximum retries");
         }
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_GOT_IP) {
-        ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
-        snprintf(s_ip_str, sizeof(s_ip_str), IPSTR, IP2STR(&event->ip_info.ip));
+        const ip_event_got_ip_t* event = event_data;
+        if (event == NULL) {
+            return;
+        }
+        const int64_t now_us = esp_timer_get_time();
+        char ip_str[sizeof(s_ip_str)] = {0};
+        snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&event->ip_info.ip));
+        portENTER_CRITICAL(&s_state_lock);
+        if (!s_state.connected) {
+            if (s_ever_connected) {
+                ++s_state.reconnects_total;
+            }
+            s_connected_since_us = now_us;
+        }
+        if (!s_state.connected || s_ipv4 != event->ip_info.ip.addr ||
+            s_state.gateway_ipv4 != event->ip_info.gw.addr) {
+            ++s_state.connection_generation;
+        }
+        s_state.associated = true;
+        s_state.connected = true;
+        s_state.gateway_ipv4 = event->ip_info.gw.addr;
+        s_ipv4 = event->ip_info.ip.addr;
+        s_ever_connected = true;
+        memcpy(s_ip_str, ip_str, sizeof(s_ip_str));
+        portEXIT_CRITICAL(&s_state_lock);
         s_retry_num = 0;
-        s_connected = true;
-        ESP_LOGI(TAG, "Wi-Fi Connected! Got IP: %s", s_ip_str);
+        ESP_LOGI(TAG, "Wi-Fi Connected! Got IP: %s", ip_str);
+    } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_LOST_IP) {
+        portENTER_CRITICAL(&s_state_lock);
+        s_state.connected = false;
+        s_state.gateway_ipv4 = 0;
+        ++s_state.connection_generation;
+        s_connected_since_us = 0;
+        s_ipv4 = 0;
+        memcpy(s_ip_str, "0.0.0.0", sizeof("0.0.0.0"));
+        portEXIT_CRITICAL(&s_state_lock);
+        ESP_LOGW(TAG, "Wi-Fi station lost its IPv4 address");
     }
 }
 
@@ -86,17 +142,17 @@ esp_err_t wifi_app_init_sta(const char *ssid, const char *password)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
     esp_event_handler_instance_t instance_any_id;
-    esp_event_handler_instance_t instance_got_ip;
+    esp_event_handler_instance_t instance_ip;
     ESP_ERROR_CHECK(esp_event_handler_instance_register(WIFI_EVENT,
                                                         ESP_EVENT_ANY_ID,
                                                         &event_handler,
                                                         NULL,
                                                         &instance_any_id));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
-                                                        IP_EVENT_STA_GOT_IP,
+                                                        ESP_EVENT_ANY_ID,
                                                         &event_handler,
                                                         NULL,
-                                                        &instance_got_ip));
+                                                        &instance_ip));
 
     wifi_config_t wifi_config = {
         .sta = {
@@ -128,12 +184,46 @@ esp_err_t wifi_app_init_sta(const char *ssid, const char *password)
 
 bool wifi_app_is_connected(void)
 {
-    return s_connected;
+    portENTER_CRITICAL(&s_state_lock);
+    const bool connected = s_state.connected;
+    portEXIT_CRITICAL(&s_state_lock);
+    return connected;
 }
 
 void wifi_app_get_ip_string(char *buf, size_t max_len)
 {
     if (buf == NULL || max_len == 0) return;
-    strncpy(buf, s_ip_str, max_len - 1);
+    char ip_str[sizeof(s_ip_str)];
+    portENTER_CRITICAL(&s_state_lock);
+    memcpy(ip_str, s_ip_str, sizeof(ip_str));
+    portEXIT_CRITICAL(&s_state_lock);
+    strncpy(buf, ip_str, max_len - 1);
     buf[max_len - 1] = '\0';
+}
+
+void wifi_app_get_snapshot(wifi_app_snapshot_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    portENTER_CRITICAL(&s_state_lock);
+    const bool associated = s_state.associated;
+    const uint32_t generation = s_state.connection_generation;
+    portEXIT_CRITICAL(&s_state_lock);
+
+    // Driver calls and the monotonic clock must stay outside the state spinlock.
+    wifi_ap_record_t ap_info = {0};
+    const bool have_rssi = associated && esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK;
+    const int64_t now_us = esp_timer_get_time();
+
+    portENTER_CRITICAL(&s_state_lock);
+    *out = s_state;
+    out->rssi_valid = have_rssi && s_state.associated &&
+                      generation == s_state.connection_generation;
+    out->rssi_dbm = out->rssi_valid ? ap_info.rssi : 0;
+    const int64_t connected_since_us = s_connected_since_us;
+    portEXIT_CRITICAL(&s_state_lock);
+    out->connected_seconds = out->connected && now_us >= connected_since_us
+        ? (double)(now_us - connected_since_us) / 1000000.0 : 0.0;
 }

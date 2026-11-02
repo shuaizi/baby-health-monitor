@@ -41,6 +41,8 @@ static bool fail_allocation;
 static bool live_bus;
 static bool live_device;
 static bool saw_drawn_pixels;
+static uint8_t last_pixels[4][128];
+static unsigned data_pages;
 static char calls[128];
 static size_t call_count;
 
@@ -124,6 +126,7 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t device, const uint8_t *dat
     CHECK(data[0] == 0x00 || data[0] == 0x40);
     if (data[0] == 0x40) {
         CHECK(length == 129);
+        memcpy(last_pixels[data_pages++ % 4], data + 1, 128);
         for (size_t index = 1; index < length; index++) {
             saw_drawn_pixels |= data[index] != 0;
         }
@@ -328,6 +331,20 @@ static void test_show_failure(int failing_call)
     check_released();
 }
 
+static void test_sensor_units_glyphs(void)
+{
+    ssd1306_device_t *device = NULL;
+    CHECK(ssd1306_init(&device, &config) == ESP_OK);
+    ssd1306_clear(device);
+    ssd1306_draw_text(device, 0, 0, "/%");
+    CHECK(ssd1306_show(device) == ESP_OK);
+    const uint8_t expected[] = {0x20, 0x10, 0x08, 0x04, 0x02, 0,
+                                0x63, 0x13, 0x08, 0x64, 0x63};
+    CHECK(memcmp(last_pixels[0], expected, sizeof(expected)) == 0);
+    CHECK(ssd1306_deinit(device) == ESP_OK);
+    check_released();
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 2);
@@ -365,6 +382,8 @@ int main(int argc, char **argv)
         test_show_failure(2);
     } else if (strcmp(argv[1], "show_data_failure") == 0) {
         test_show_failure(3);
+    } else if (strcmp(argv[1], "sensor_units_glyphs") == 0) {
+        test_sensor_units_glyphs();
     } else {
         fprintf(stderr, "Unknown test: %s\n", argv[1]);
         return 2;

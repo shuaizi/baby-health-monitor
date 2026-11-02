@@ -106,6 +106,9 @@ class SSD1306HostTests(unittest.TestCase):
     def test_show_data_failure(self):
         self.run_case("show_data_failure")
 
+    def test_sensor_unit_slash_and_percent_are_visible(self):
+        self.run_case("sensor_units_glyphs")
+
 
 if __name__ == "__main__":
     unittest.main()

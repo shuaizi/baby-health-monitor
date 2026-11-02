@@ -15,8 +15,17 @@ static esp_err_t show_result = ESP_OK;
 static esp_err_t deinit_result = ESP_OK;
 static esp_err_t wifi_result = ESP_OK;
 static esp_err_t http_result = ESP_OK;
+static esp_err_t monitor_result = ESP_OK;
 static unsigned wifi_calls;
 static unsigned http_calls;
+static unsigned monitor_calls;
+static unsigned push_calls;
+static unsigned sensor_init_calls;
+static unsigned sensor_read_calls;
+static unsigned sensor_update_calls;
+static esp_err_t sensor_result = ESP_OK;
+static bool sensor_online;
+static const sensor_reading_t *last_sensor_update;
 
 typedef struct {
     unsigned init;
@@ -27,8 +36,23 @@ typedef struct {
 } display_calls_t;
 
 static display_calls_t calls;
-static char lines[3][32];
-static const tvoc301_reading_t sample = { .tvoc = 1234, .ch2o = 5678, .co2 = 42001 };
+static char lines[32][32];
+#if CONFIG_BABY_HEALTH_SENSOR_TVOC301
+static const sensor_reading_t sample = { .tvoc = 1234, .ch2o = 5678, .co2 = 42001 };
+typedef tvoc301_config_t sensor_config_t;
+#define selected_init tvoc301_init
+#define selected_read tvoc301_read
+#define selected_update prometheus_server_update_reading
+#else
+static const sensor_reading_t sample = {
+    .voc_ug_m3 = 6, .hcho_ug_m3 = 0, .eco2_ppm = 362,
+    .temperature_c = 27.1f, .humidity_percent = 30.0f,
+};
+typedef air_quality_sensor_config_t sensor_config_t;
+#define selected_init air_quality_sensor_init
+#define selected_read air_quality_sensor_read
+#define selected_update prometheus_server_update_air_quality_reading
+#endif
 
 esp_err_t ssd1306_init(ssd1306_device_t **device, const ssd1306_config_t *config)
 {
@@ -60,10 +84,10 @@ void ssd1306_draw_text(ssd1306_device_t *device, uint8_t x, uint8_t y, const cha
 {
     assert(device == &mock_device);
     assert(x == 0);
-    assert(y == 0 || y == 12 || y == 24);
-    assert(strlen(text) < sizeof(lines[0]));
+    assert(y == 0 || y == 8 || y == 12 || y == 16 || y == 24);
+    assert(strlen(text) <= 21); /* 21 * 6 pixels fit the 128-pixel width. */
     ++calls.draw;
-    strcpy(lines[y / 12], text);
+    strcpy(lines[y], text);
 }
 
 esp_err_t ssd1306_show(ssd1306_device_t *device)
@@ -90,11 +114,55 @@ void esp_chip_info(esp_chip_info_t *info) { (void)info; abort(); }
 esp_err_t esp_flash_get_size(void *chip, uint32_t *size) { (void)chip; (void)size; abort(); }
 uint32_t esp_get_minimum_free_heap_size(void) { abort(); }
 void vTaskDelay(TickType_t ticks) { (void)ticks; abort(); }
-esp_err_t tvoc301_init(const tvoc301_config_t *config) { (void)config; abort(); }
-esp_err_t tvoc301_read(tvoc301_reading_t *reading, uint32_t timeout_ms)
-{ (void)reading; (void)timeout_ms; abort(); }
-void prometheus_server_update_reading(const tvoc301_reading_t *reading, bool online)
-{ (void)reading; (void)online; abort(); }
+/* Only the selected driver's symbols are provided: linking also verifies
+ * that the other sensor is never initialized/read by the production main. */
+esp_err_t selected_init(const sensor_config_t *config)
+{
+    assert(config->uart_port == UART_NUM_1);
+    assert(config->rx_pin == GPIO_NUM_18 && config->tx_pin == GPIO_NUM_17);
+    assert(config->baud_rate == 9600);
+    ++sensor_init_calls;
+    return sensor_result;
+}
+esp_err_t selected_read(sensor_reading_t *reading, uint32_t timeout_ms)
+{
+    assert(timeout_ms == 3000);
+    ++sensor_read_calls;
+    if (sensor_result == ESP_OK) *reading = sample;
+    return sensor_result;
+}
+void selected_update(const sensor_reading_t *reading, bool online)
+{
+    ++sensor_update_calls;
+    last_sensor_update = reading;
+    sensor_online = online;
+}
+esp_err_t prometheus_metrics_init(void) { return ESP_OK; }
+
+static void test_sensor_selection(void)
+{
+    assert(init_sensor() == ESP_OK);
+    assert(sensor_init_calls == 1);
+    sensor_reading_t reading = {0};
+    assert(read_sensor(&reading, 3000) == ESP_OK);
+    assert(sensor_read_calls == 1);
+#if CONFIG_BABY_HEALTH_SENSOR_TVOC301
+    assert(reading.tvoc == sample.tvoc && reading.co2 == sample.co2);
+#else
+    assert(reading.voc_ug_m3 == sample.voc_ug_m3 && reading.hcho_ug_m3 == 0);
+    assert(reading.eco2_ppm == sample.eco2_ppm);
+    assert(reading.temperature_c == sample.temperature_c);
+    assert(reading.humidity_percent == sample.humidity_percent);
+#endif
+    update_sensor_reading(&reading, true);
+    assert(sensor_update_calls == 1 && sensor_online && last_sensor_update == &reading);
+    sensor_result = ESP_ERR_TIMEOUT;
+    assert(read_sensor(&reading, 3000) == ESP_ERR_TIMEOUT);
+    update_sensor_reading(NULL, false);
+    assert(sensor_update_calls == 2 && !sensor_online && last_sensor_update == NULL);
+    sensor_result = ESP_FAIL;
+    assert(init_sensor() == ESP_FAIL);
+}
 
 esp_err_t wifi_app_init_sta(const char *ssid, const char *password)
 {
@@ -110,8 +178,25 @@ esp_err_t prometheus_server_start(void)
 {
     assert(wifi_calls == 1);
     assert(wifi_result == ESP_OK);
+    assert(monitor_calls == 1);
     ++http_calls;
     return http_result;
+}
+
+esp_err_t network_monitor_start(void)
+{
+    assert(wifi_calls == 1 && wifi_result == ESP_OK);
+    assert(http_calls == 0);
+    ++monitor_calls;
+    return monitor_result;
+}
+
+esp_err_t prometheus_push_start(void)
+{
+    assert(wifi_calls == 1 && wifi_result == ESP_OK);
+    assert(http_calls == 1);
+    ++push_calls;
+    return ESP_OK;
 }
 
 static void test_network_unconfigured(void)
@@ -120,6 +205,8 @@ static void test_network_unconfigured(void)
     init_network();
     assert(wifi_calls == 0);
     assert(http_calls == 0);
+    assert(monitor_calls == 0);
+    assert(push_calls == 0);
 }
 
 static void test_network_configured(esp_err_t wifi_error, esp_err_t http_error)
@@ -130,6 +217,8 @@ static void test_network_configured(esp_err_t wifi_error, esp_err_t http_error)
     init_network();
     assert(wifi_calls == 1);
     assert(http_calls == (wifi_error == ESP_OK ? 1U : 0U));
+    assert(monitor_calls == (wifi_error == ESP_OK ? 1U : 0U));
+    assert(push_calls == (wifi_error == ESP_OK ? 1U : 0U));
 }
 
 static void assert_no_more_output(display_state_t *display)
@@ -154,8 +243,8 @@ static void assert_successful_start(display_state_t *display)
     assert(calls.init == 1 && calls.clear == 1 && calls.draw == 3);
     assert(calls.show == 1 && calls.deinit == 0);
     assert(strcmp(lines[0], "BABY HEALTH") == 0);
-    assert(strcmp(lines[1], "TVOC READY") == 0);
-    assert(strcmp(lines[2], "WAIT DATA") == 0);
+    assert(strcmp(lines[12], SENSOR_READY) == 0);
+    assert(strcmp(lines[24], "WAIT DATA") == 0);
 }
 
 static void test_config_disabled(void)
@@ -183,18 +272,38 @@ static void test_normal_rendering(void)
     display_state_t display = init_display();
     assert_successful_start(&display);
     draw_reading(&display, &sample);
+#if CONFIG_BABY_HEALTH_SENSOR_TVOC301
     assert(strcmp(lines[0], "TVOC:1.234") == 0);
-    assert(strcmp(lines[1], "CH2O:5.678") == 0);
-    assert(strcmp(lines[2], "CO2 :42.001") == 0);
+    assert(strcmp(lines[12], "CH2O:5.678") == 0);
+    assert(strcmp(lines[24], "CO2 :42.001") == 0);
     assert(calls.clear == 2 && calls.draw == 6 && calls.show == 2);
+#else
+    assert(strcmp(lines[0], "VOC:6 UG/M3") == 0);
+    assert(strcmp(lines[8], "HCHO:0 UG/M3") == 0);
+    assert(strcmp(lines[16], "ECO2:362 PPM") == 0);
+    assert(strcmp(lines[24], "T:27.1C RH:30.0%") == 0);
+    assert(calls.clear == 2 && calls.draw == 7 && calls.show == 2);
+#endif
     draw_status(&display, "TVOC TIMEOUT", "CHECK UART", "RX GPIO18");
     assert(strcmp(lines[0], "TVOC TIMEOUT") == 0);
-    assert(strcmp(lines[1], "CHECK UART") == 0);
-    assert(strcmp(lines[2], "RX GPIO18") == 0);
-    assert(calls.clear == 3 && calls.draw == 9 && calls.show == 3);
+    assert(strcmp(lines[12], "CHECK UART") == 0);
+    assert(strcmp(lines[24], "RX GPIO18") == 0);
+    assert(lines[8][0] == '\0' && lines[16][0] == '\0');
+    assert(calls.clear == 3 && calls.show == 3);
     assert(display.enabled && calls.deinit == 0);
     draw_reading(&display, &sample);
     assert(display.enabled && calls.show == 4 && calls.deinit == 0);
+#if !CONFIG_BABY_HEALTH_SENSOR_TVOC301
+    sensor_reading_t extremes = {
+        .voc_ug_m3 = UINT16_MAX, .hcho_ug_m3 = UINT16_MAX, .eco2_ppm = UINT16_MAX,
+        .temperature_c = -3276.7f, .humidity_percent = 6553.5f,
+    };
+    draw_reading(&display, &extremes);
+    assert(strcmp(lines[0], "VOC:65535 UG/M3") == 0);
+    assert(strcmp(lines[8], "HCHO:65535 UG/M3") == 0);
+    assert(strcmp(lines[16], "ECO2:65535 PPM") == 0);
+    assert(strcmp(lines[24], "T:-3276.7C RH:6553.5%") == 0);
+#endif
 }
 
 static void test_show_error(bool during_init, bool status_screen, bool cleanup_fails)
@@ -227,7 +336,9 @@ int main(int argc, char **argv)
 {
     assert(argc == 2);
     const char *scenario = argv[1];
-    if (strcmp(scenario, "network_unconfigured") == 0) {
+    if (strcmp(scenario, "sensor_selection") == 0) {
+        test_sensor_selection();
+    } else if (strcmp(scenario, "network_unconfigured") == 0) {
         test_network_unconfigured();
     } else if (strcmp(scenario, "network_normal") == 0) {
         test_network_configured(ESP_OK, ESP_OK);
@@ -235,6 +346,9 @@ int main(int argc, char **argv)
         test_network_configured(ESP_FAIL, ESP_OK);
     } else if (strcmp(scenario, "network_http_error") == 0) {
         test_network_configured(ESP_OK, ESP_FAIL);
+    } else if (strcmp(scenario, "network_monitor_error") == 0) {
+        monitor_result = ESP_FAIL;
+        test_network_configured(ESP_OK, ESP_OK);
     } else if (strcmp(scenario, "disabled") == 0) {
         test_config_disabled();
     } else {

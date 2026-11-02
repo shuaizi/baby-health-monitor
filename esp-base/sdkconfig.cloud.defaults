@@ -1,0 +1,4 @@
+# Optional public profile for a NEW local sdkconfig; contains no credentials.
+# Existing sdkconfig choices take precedence: use menuconfig when upgrading.
+CONFIG_BABY_HEALTH_CLOUD_PUSH_ENABLED=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

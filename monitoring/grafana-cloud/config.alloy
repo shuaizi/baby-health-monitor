@@ -1,0 +1,33 @@
+// Supply all connection settings in the collector process environment.
+// Loading .env is the caller's responsibility; Alloy does not load it itself.
+prometheus.scrape "baby_health" {
+  targets = [{
+    "__address__" = sys.env("ESP32_METRICS_ADDRESS"),
+    "job"         = "baby-health-monitor",
+    "instance"    = "esp32s3-01",
+  }]
+  metrics_path    = "/metrics"
+  scrape_interval = "15s"
+  scrape_timeout  = "5s"
+  forward_to      = [prometheus.relabel.baby_health.receiver]
+}
+
+// Include scrape availability but no unrelated device/host metrics.
+prometheus.relabel "baby_health" {
+  rule {
+    source_labels = ["__name__"]
+    regex         = "baby_.*|up"
+    action        = "keep"
+  }
+  forward_to = [prometheus.remote_write.grafana_cloud.receiver]
+}
+
+prometheus.remote_write "grafana_cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_REMOTE_WRITE_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_METRICS_USER")
+      password = sys.env("GRAFANA_CLOUD_METRICS_TOKEN")
+    }
+  }
+}

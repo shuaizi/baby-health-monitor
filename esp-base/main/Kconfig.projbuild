@@ -1,5 +1,21 @@
 menu "Baby Health Monitor"
 
+    choice BABY_HEALTH_SENSOR
+        prompt "UART air-quality sensor"
+        default BABY_HEALTH_SENSOR_FIVE_IN_ONE
+        help
+            Select exactly one protocol for UART1 (RX GPIO18, TX GPIO17).
+            The five-in-one sensor passively receives 12-byte active reports;
+            it never sends the legacy TVOC301 configuration command.
+
+        config BABY_HEALTH_SENSOR_FIVE_IN_ONE
+            bool "Five-in-one VOC/HCHO/eCO2/temperature/humidity (12 bytes)"
+
+        config BABY_HEALTH_SENSOR_TVOC301
+            bool "Legacy TVOC301 (9 bytes)"
+
+    endchoice
+
     config BABY_HEALTH_WIFI_SSID
         string "Wi-Fi SSID (2.4 GHz)"
         default ""
@@ -16,6 +32,114 @@ menu "Baby Health Monitor"
             network. This is stored as plaintext in the local sdkconfig and
             compiled into the firmware; it is not encrypted secret storage.
             Never copy the real value into sdkconfig.defaults or commit it.
+
+    config BABY_HEALTH_NETWORK_MONITOR_ENABLED
+        bool "Enable background Wi-Fi connectivity probes"
+        depends on LWIP_IPV4
+        default y
+        help
+            Probe the current Wi-Fi IPv4 gateway and an optional external IP
+            in the background. Export ICMP success, latency and packet counters
+            via /metrics. ICMP failure alone does not prove an Internet outage.
+            Disabling this option retains passive Wi-Fi signal/drop metrics.
+
+    if BABY_HEALTH_NETWORK_MONITOR_ENABLED
+
+        config BABY_HEALTH_NETWORK_PROBE_IPV4
+            string "Internet ICMP probe IPv4 (empty disables external probing)"
+            default "114.114.114.114"
+            help
+                Use a unicast IPv4 literal that accepts ICMP echo requests.
+                Leave empty to probe only the DHCP gateway. This tests ICMP
+                reachability, not DNS resolution or HTTP service availability.
+
+        config BABY_HEALTH_NETWORK_PROBE_INTERVAL_SECONDS
+            int "Probe interval (seconds)"
+            range 5 3600
+            default 10
+            help
+                Send one ICMP echo to each configured target per interval.
+                Longer intervals reduce radio activity and power consumption.
+
+        config BABY_HEALTH_NETWORK_PROBE_TIMEOUT_MS
+            int "ICMP reply timeout (milliseconds)"
+            range 100 3000
+            default 1000
+            help
+                Each target is probed independently. HTTP metric requests and
+                sensor sampling never wait for a reply.
+
+    endif
+
+    config BABY_HEALTH_CLOUD_PUSH_ENABLED
+        bool "Push metrics directly to Grafana Cloud over HTTPS"
+        depends on !ESP_TIME_FUNCS_USE_NONE
+        default n
+        select ESP_HTTP_CLIENT_ENABLE_HTTPS
+        select ESP_HTTP_CLIENT_ENABLE_BASIC_AUTH
+        select MBEDTLS_CERTIFICATE_BUNDLE
+        select MBEDTLS_HAVE_TIME
+        select MBEDTLS_HAVE_TIME_DATE
+        select LOG_DYNAMIC_LEVEL_CONTROL
+        help
+            Send the same metrics as /metrics using Prometheus remote_write v1.
+            Requires Wi-Fi, working NTP, and a metrics:write Cloud Access Policy
+            token. Empty token skips startup. This is best effort: one RAM batch
+            is retried for up to 5 minutes; no persistent offline queue.
+
+    if BABY_HEALTH_CLOUD_PUSH_ENABLED
+
+        config BABY_HEALTH_CLOUD_URL
+            string "Grafana Cloud remote_write HTTPS URL"
+            default "https://prometheus-prod-18-prod-ap-southeast-0.grafana.net/api/prom/push"
+            help
+                Must be the write endpoint, not the /api/prom query URL.
+                Only https://<host>.grafana.net/api/prom/push is accepted.
+                Re-check the portal if the Cloud stack has been recreated.
+
+        config BABY_HEALTH_CLOUD_USERNAME
+            string "Grafana Cloud Prometheus username (instance ID)"
+            default "773082"
+
+        config BABY_HEALTH_CLOUD_TOKEN
+            string "Grafana Cloud access policy token (metrics:write only)"
+            default ""
+            help
+                Use a stack-scoped Cloud Access Policy token, NOT your Grafana
+                login password or a read-only data source token. Stored as
+                plaintext in ignored sdkconfig and compiled into firmware.
+                Never commit the token, generated sdkconfig, or firmware files.
+
+        config BABY_HEALTH_CLOUD_JOB
+            string "Prometheus job label"
+            default "baby-health-monitor"
+
+        config BABY_HEALTH_CLOUD_INSTANCE
+            string "Stable unique device instance label"
+            default "esp32s3-01"
+            help
+                Use a different instance for each device. Labels must be 1-63
+                ASCII letters, digits, underscores, dots, colons or hyphens.
+
+        config BABY_HEALTH_CLOUD_INTERVAL_SECONDS
+            int "Cloud reporting interval (seconds)"
+            range 15 3600
+            default 15
+
+        config BABY_HEALTH_CLOUD_TIMEOUT_MS
+            int "HTTPS network timeout (milliseconds)"
+            range 1000 30000
+            default 10000
+
+        config BABY_HEALTH_CLOUD_NTP_SERVER
+            string "NTP server for timestamp and TLS certificate validation"
+            default "ntp.aliyun.com"
+            help
+                UDP/123 and DNS must be reachable. No data is sent until the
+                first successful SNTP sync. Change to a reachable local NTP
+                server if the network blocks public NTP.
+
+    endif
 
     config BABY_HEALTH_DISPLAY_ENABLED
         bool "Enable SSD1306 display (auto-detect on startup)"

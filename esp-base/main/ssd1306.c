@@ -62,6 +62,8 @@ static const uint8_t *glyph_for(char character)
     static const uint8_t colon[] = {0x00, 0x36, 0x36, 0x00, 0x00};
     static const uint8_t dash[] = {0x08, 0x08, 0x08, 0x08, 0x08};
     static const uint8_t dot[] = {0x00, 0x60, 0x60, 0x00, 0x00};
+    static const uint8_t slash[] = {0x20, 0x10, 0x08, 0x04, 0x02};
+    static const uint8_t percent[] = {0x63, 0x13, 0x08, 0x64, 0x63};
 
     if (character >= '0' && character <= '9') {
         return digits[character - '0'];
@@ -77,6 +79,12 @@ static const uint8_t *glyph_for(char character)
     }
     if (character == '.') {
         return dot;
+    }
+    if (character == '/') {
+        return slash;
+    }
+    if (character == '%') {
+        return percent;
     }
     return blank;
 }

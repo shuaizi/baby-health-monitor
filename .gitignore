@@ -4,3 +4,7 @@ esp-base/build/
 esp-base/sdkconfig
 esp-base/sdkconfig.old
 __pycache__/
+
+# Local Grafana Cloud credentials and Alloy runtime state.
+monitoring/grafana-cloud/.env
+monitoring/grafana-cloud/data/
