@@ -94,7 +94,7 @@ The dashboard defaults to the last **6 hours**, browser timezone, and a
 
 1. Sample age, last reported sampling status and RSSI.
 2. Five-in-one VOC, HCHO and eCO₂ (whole-number display precision).
-3. Module temperature and relative humidity (one decimal place).
+3. Corrected temperature and relative humidity, with the unmodified module readings on the same panels.
 4. Gateway/internet RTT, five-minute ICMP non-response percentage and Wi-Fi
    disconnect/reconnect counters.
 
@@ -124,17 +124,18 @@ the metric and sensor-status sample timestamps to match. All measurements in
 one firmware push batch (or one Alloy scrape) share a timestamp; the match
 prevents a new sensor-status sample from making an old legacy value appear
 current during Prometheus's lookback period after a mode change.
-All five new measurements are `NaN` before the first valid reading or while
+All seven five-in-one values are `NaN` before the first valid reading or while
 the new sensor is offline, and sensor charts are additionally gated on online
 status. The same snapshot supplies `/metrics` and direct push: five-in-one
-mode exports 6 sensor series, legacy mode 4. Optional network diagnostics
+mode exports 8 sensor series, legacy mode 4. Optional network diagnostics
 add 27 series in either mode.
 
 No health-related thresholds or alerts are configured. Concentration units
 follow the firmware protocol, with only the documented mg/m³-to-µg/m³
-conversion for legacy formaldehyde in the dashboard. This setup does not
-validate calibration, temperature compensation or sensor supply voltage and
-must not be used as a medical safety alarm. This repository file is an import
+conversion for legacy formaldehyde in the dashboard. The firmware can subtract
+a configured board-heat offset and recompute humidity; this dashboard does not
+prove that offset was measured, and it does not validate sensor supply voltage.
+It must not be used as a medical safety alarm. This repository file is an import
 template; changing it does not update an existing cloud dashboard automatically.
 
 Verify ingestion in Explore using:

@@ -96,24 +96,24 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Module temperature",
-      "description": "Five-in-one module-reported temperature in °C, without compensation. PCB/system heating can affect it; this is not a body-temperature reading. Hidden while sensor is offline; absent in legacy mode.",
+      "title": "Temperature",
+      "description": "Corrected five-in-one temperature after the configured board-heat offset, with the unmodified module reading beside it. The offset defaults to 0 until measured in the final enclosure. This is not a body-temperature reading. Hidden while the sensor is offline; absent in legacy mode.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 13},
       "fieldConfig": {"defaults": {"unit": "celsius", "decimals": 1, "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 10, "spanNulls": false, "showPoints": "never"}}, "overrides": []},
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": false}, "tooltip": {"mode": "single", "sort": "none"}},
-      "targets": [{"refId": "A", "expr": "baby_temperature_celsius{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} == 1)", "legendFormat": "Temperature (five-in-one)", "range": true}]
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
+      "targets": [{"refId": "A", "expr": "baby_temperature_celsius{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} == 1)", "legendFormat": "Corrected", "range": true}, {"refId": "B", "expr": "baby_temperature_raw_celsius{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} == 1)", "legendFormat": "Module raw", "range": true}]
     },
     {
       "id": 12,
       "type": "timeseries",
       "title": "Relative humidity",
-      "description": "Five-in-one module-reported relative humidity in percent, without calibration or compensation. Hidden while sensor is offline; absent in legacy mode.",
+      "description": "Relative humidity recomputed at the corrected temperature, with the unmodified module reading beside it. A zero offset leaves the module value unchanged. Hidden while the sensor is offline; absent in legacy mode.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 13},
       "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "lineWidth": 2, "fillOpacity": 10, "spanNulls": false, "showPoints": "never"}}, "overrides": []},
-      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": false}, "tooltip": {"mode": "single", "sort": "none"}},
-      "targets": [{"refId": "A", "expr": "baby_humidity_percent{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} == 1)", "legendFormat": "Relative humidity (five-in-one)", "range": true}]
+      "options": {"legend": {"displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
+      "targets": [{"refId": "A", "expr": "baby_humidity_percent{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} == 1)", "legendFormat": "Corrected", "range": true}, {"refId": "B", "expr": "baby_humidity_raw_percent{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} == 1)", "legendFormat": "Module raw", "range": true}]
     },
     {
       "id": 7,
