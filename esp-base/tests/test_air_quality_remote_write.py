@@ -18,6 +18,7 @@ TEST_DIR = Path(__file__).resolve().parent
 SENSOR_NAMES = {
     "baby_voc_ug_m3", "baby_hcho_ug_m3", "baby_eco2_ppm",
     "baby_temperature_celsius", "baby_humidity_percent",
+    "baby_temperature_raw_celsius", "baby_humidity_raw_percent",
 }
 LEGACY_NAMES = {"baby_tvoc_ug_m3", "baby_ch2o_mg_m3", "baby_co2_ppm"}
 
@@ -41,6 +42,7 @@ class AirQualityRemoteWriteTests(unittest.TestCase):
                 "-I", str(TEST_DIR / "prometheus_mocks"),
                 str(TEST_DIR / "air_quality_remote_write_host_test.c"),
                 str(TEST_DIR.parent / "main" / "remote_write.c"),
+                str(TEST_DIR.parent / "main" / "climate_compensation.c"),
                 "-o", str(cls.binary),
             ], capture_output=True, text=True, timeout=30,
         )
@@ -92,6 +94,13 @@ class AirQualityRemoteWriteTests(unittest.TestCase):
         self.assertEqual(values["baby_hcho_ug_m3", None], 25)
         self.assertEqual(values["baby_eco2_ppm", None], 54321)
         self.assertAlmostEqual(values["baby_temperature_celsius", None], 27.1, places=5)
+
+    def test_corrected_and_raw_readings_are_exported_together(self):
+        values = self.fixture_pair("compensated")
+        self.assertAlmostEqual(values["baby_temperature_raw_celsius", None], 27.1, places=5)
+        self.assertAlmostEqual(values["baby_temperature_celsius", None], 26.1, places=5)
+        self.assertAlmostEqual(values["baby_humidity_raw_percent", None], 30.2, places=5)
+        self.assertGreater(values["baby_humidity_percent", None], values["baby_humidity_raw_percent", None])
 
     def test_legacy_sensor_metrics_match_http(self):
         values = self.fixture_pair("legacy")

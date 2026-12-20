@@ -15,6 +15,7 @@
 #include "esp_flash.h"
 #include "esp_pm.h"
 #include "esp_system.h"
+#include "climate_compensation.h"
 #include "ssd1306.h"
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
 #include "tvoc301.h"
@@ -147,8 +148,12 @@ static void draw_reading(display_state_t *display, const sensor_reading_t *readi
     ssd1306_draw_text(display->device, 0, 8, line);
     snprintf(line, sizeof(line), "ECO2:%u PPM", (unsigned)reading->eco2_ppm);
     ssd1306_draw_text(display->device, 0, 16, line);
-    snprintf(line, sizeof(line), "T:%.1fC RH:%.1f%%", (double)reading->temperature_c,
-             (double)reading->humidity_percent);
+    float temperature_c, humidity_percent;
+    climate_compensate(reading->temperature_c, reading->humidity_percent,
+                       CONFIG_BABY_HEALTH_TEMPERATURE_OFFSET_CENTI_C,
+                       &temperature_c, &humidity_percent);
+    snprintf(line, sizeof(line), "T:%.1fC RH:%.1f%%", (double)temperature_c,
+             (double)humidity_percent);
     ssd1306_draw_text(display->device, 0, 24, line);
 #endif
     show_display(display);
@@ -334,9 +339,13 @@ void app_main(void)
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
             printf("TVOC=%u, CH2O=%u, CO2=%u\n", reading.tvoc, reading.ch2o, reading.co2);
 #else
+            float temperature_c, humidity_percent;
+            climate_compensate(reading.temperature_c, reading.humidity_percent,
+                               CONFIG_BABY_HEALTH_TEMPERATURE_OFFSET_CENTI_C,
+                               &temperature_c, &humidity_percent);
             printf("VOC=%u ug/m3, HCHO=%u ug/m3, eCO2=%u ppm, T=%.1f C, RH=%.1f%%\n",
                    reading.voc_ug_m3, reading.hcho_ug_m3, reading.eco2_ppm,
-                   (double)reading.temperature_c, (double)reading.humidity_percent);
+                   (double)temperature_c, (double)humidity_percent);
 #endif
             gpio_set_level(LED_GPIO, 1);
             update_sensor_reading(&reading, true);

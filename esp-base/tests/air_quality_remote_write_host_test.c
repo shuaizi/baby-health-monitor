@@ -23,7 +23,9 @@ int main(int argc, char **argv)
     } else {
         set_normal_fixture();
         set_air_quality_fixture();
-        if (strcmp(argv[1], "offline") == 0) {
+        if (strcmp(argv[1], "compensated") == 0) {
+            g_temperature_offset_centi_c = 100;
+        } else if (strcmp(argv[1], "offline") == 0) {
             prometheus_server_update_air_quality_reading(NULL, false);
         } else if (strcmp(argv[1], "null_online") == 0) {
             prometheus_server_update_air_quality_reading(NULL, true);

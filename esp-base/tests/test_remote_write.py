@@ -125,6 +125,7 @@ class RemoteWriteTests(unittest.TestCase):
                 "-I", str(TEST_DIR / "prometheus_mocks"),
                 str(TEST_DIR / "remote_write_host_test.c"),
                 str(TEST_DIR.parent / "main" / "remote_write.c"),
+                str(TEST_DIR.parent / "main" / "climate_compensation.c"),
                 "-o", str(cls.binary),
             ], capture_output=True, text=True, timeout=30,
         )

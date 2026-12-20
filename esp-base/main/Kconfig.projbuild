@@ -16,6 +16,20 @@ menu "Baby Health Monitor"
 
     endchoice
 
+    config BABY_HEALTH_TEMPERATURE_OFFSET_CENTI_C
+        int "Board-heat temperature over-read to subtract (0.01 °C)"
+        range 0 1000
+        default 0
+        help
+            Hundredths of a degree subtracted from the five-in-one module
+            temperature. 150 subtracts 1.50 °C. Measure it against a reference
+            thermometer after the final enclosure, Wi-Fi load and gas sensor
+            have reached thermal equilibrium. Zero leaves the module reading
+            unchanged. Relative humidity is recomputed for the corrected
+            temperature. The unmodified module values stay available as
+            baby_temperature_raw_celsius and baby_humidity_raw_percent.
+            This setting has no effect on the legacy TVOC301 sensor.
+
     config BABY_HEALTH_WIFI_SSID
         string "Wi-Fi SSID (2.4 GHz)"
         default ""

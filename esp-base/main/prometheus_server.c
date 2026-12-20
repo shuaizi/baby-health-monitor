@@ -9,6 +9,7 @@
 #include "freertos/semphr.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "climate_compensation.h"
 #include "sdkconfig.h"
 #if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
 #include "network_monitor.h"
@@ -101,11 +102,20 @@ esp_err_t prometheus_metrics_visit(prometheus_sample_visitor_t visitor, void *co
         GAUGE("baby_co2_ppm", "Carbon dioxide concentration in ppm", NULL, true, (double)reading.co2 / 1000.0);
     } else {
         bool valid = online && air_quality_valid;
+        float corrected_temperature = NAN;
+        float corrected_humidity = NAN;
+        if (valid) {
+            climate_compensate(air_quality.temperature_c, air_quality.humidity_percent,
+                               CONFIG_BABY_HEALTH_TEMPERATURE_OFFSET_CENTI_C,
+                               &corrected_temperature, &corrected_humidity);
+        }
         GAUGE("baby_voc_ug_m3", "VOC concentration in ug/m3; NaN if unavailable", NULL, false, valid ? air_quality.voc_ug_m3 : NAN);
         GAUGE("baby_hcho_ug_m3", "Formaldehyde concentration in ug/m3; NaN if unavailable", NULL, false, valid ? air_quality.hcho_ug_m3 : NAN);
         GAUGE("baby_eco2_ppm", "Equivalent carbon dioxide concentration in ppm; NaN if unavailable", NULL, false, valid ? air_quality.eco2_ppm : NAN);
-        GAUGE("baby_temperature_celsius", "Sensor temperature in degrees Celsius; NaN if unavailable", NULL, false, valid ? air_quality.temperature_c : NAN);
-        GAUGE("baby_humidity_percent", "Sensor relative humidity in percent; NaN if unavailable", NULL, false, valid ? air_quality.humidity_percent : NAN);
+        GAUGE("baby_temperature_celsius", "Temperature in degrees Celsius after the configured board-heat offset; NaN if unavailable", NULL, false, corrected_temperature);
+        GAUGE("baby_humidity_percent", "Relative humidity in percent at the corrected temperature; NaN if unavailable", NULL, false, corrected_humidity);
+        GAUGE("baby_temperature_raw_celsius", "Unmodified module temperature in degrees Celsius; NaN if unavailable", NULL, false, valid ? air_quality.temperature_c : NAN);
+        GAUGE("baby_humidity_raw_percent", "Unmodified module relative humidity in percent; NaN if unavailable", NULL, false, valid ? air_quality.humidity_percent : NAN);
     }
     GAUGE("baby_sensor_online", "Sensor online status (1=OK, 0=Error)", NULL, false, online ? 1 : 0);
 #if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED

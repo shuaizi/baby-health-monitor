@@ -121,11 +121,13 @@ divided by 1000 unless intentionally converting it to mg/m³.
 | `baby_voc_ug_m3` | VOC, µg/m³ |
 | `baby_hcho_ug_m3` | Formaldehyde (HCHO), µg/m³ |
 | `baby_eco2_ppm` | Equivalent CO₂ (eCO₂), ppm; do not treat as an independent CO₂ measurement |
-| `baby_temperature_celsius` | Module-reported temperature, °C; no compensation applied |
-| `baby_humidity_percent` | Module-reported relative humidity, % |
+| `baby_temperature_celsius` | Temperature after subtracting the configured board-heat offset, °C. The default offset is 0, so this matches the module until measured |
+| `baby_humidity_percent` | Relative humidity recomputed at the corrected temperature when the offset is non-zero; otherwise the module value |
+| `baby_temperature_raw_celsius` | Unmodified module temperature, °C |
+| `baby_humidity_raw_percent` | Unmodified module relative humidity, % |
 | `baby_sensor_online` | Selected sensor has a usable reading (0 or 1) |
 
-Before the first valid frame and while the new sensor is offline, all five
+Before the first valid frame and while the new sensor is offline, all seven
 measurements are `NaN`, not zero or retained stale values. OLED output shows
 all five measurements on its four lines, with temperature and humidity sharing
 the final line. The display remains optional.
@@ -137,7 +139,13 @@ these are not emitted by the new selection. Both modes share
 are deliberately distinct: the new eCO₂ output must not be silently renamed
 to the old CO₂ metric. Local `/metrics` and direct cloud push use the same
 selected sensor snapshot. The protocol warns that PCB/system heating affects
-temperature and humidity; no calibration or medical accuracy is implied.
+temperature and humidity. In `menuconfig`, **Board-heat temperature over-read
+to subtract** takes hundredths of a degree (`150` subtracts 1.50 °C). Measure
+that value against a reference thermometer in the final enclosure at the normal
+Wi-Fi and sensor load; zero leaves both readings unchanged. A non-zero offset
+recomputes relative humidity for the same absolute humidity and limits it to
+0–100%. OLED, the serial log and the two main metrics use the corrected pair.
+No medical accuracy is implied.
 
 ### Optional Wi-Fi stability and network probes
 
@@ -247,7 +255,7 @@ The board can act as a small, best-effort remote_write sender:
 
 `sensor snapshot -> protobuf -> raw Snappy -> HTTPS -> Grafana Cloud`
 
-By default this sends **6 series** in five-in-one mode (5 readings and sensor
+By default this sends **8 series** in five-in-one mode (7 readings and sensor
 status) or **4 series** for TVOC301, using the same snapshot as `/metrics`.
 Opting into network diagnostics adds 27 series to either mode.
 It is not a POST of the `/metrics` text and does not require Pushgateway, Alloy,
@@ -430,7 +438,7 @@ detection and cleanup, network startup, probe success and
 failure, stale results after reconnect, NTP/clock gating, credential safety,
 HTTP error classification/retries, and the Prometheus wire format. Independent
 Python decoders check raw Snappy and protobuf against the text-exported series
-(6 or 4 by default; 33 or 31 with diagnostics). Sensor tests also check frame
+(8 or 4 by default; 35 or 31 with diagnostics). Sensor tests also check frame
 validation, fragmented input, recovery from invalid bytes and temperature
 decoding, without needing a connected sensor.
 Only Python's

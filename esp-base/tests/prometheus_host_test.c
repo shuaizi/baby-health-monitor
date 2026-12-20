@@ -6,6 +6,8 @@
 
 /* Compile the real exporter, including its static request handler. No HTTP
  * server, network stack, or ESP-IDF installation is needed for these tests. */
+int g_temperature_offset_centi_c;
+#define CONFIG_BABY_HEALTH_TEMPERATURE_OFFSET_CENTI_C g_temperature_offset_centi_c
 #include "../main/prometheus_server.c"
 #include "../main/network_monitor.h"
 #include "../main/wifi_app.h"
@@ -226,9 +228,12 @@ static void assert_air_quality_samples(const captured_samples_t *captured, bool 
     static const char *names[] = {
         "baby_voc_ug_m3", "baby_hcho_ug_m3", "baby_eco2_ppm",
         "baby_temperature_celsius", "baby_humidity_percent",
+        "baby_temperature_raw_celsius", "baby_humidity_raw_percent",
     };
-    static const double expected[] = {1234, 25, 54321, (double)27.1f, (double)30.2f};
-    assert(captured->count == 6 + DIAGNOSTIC_SERIES);
+    static const double expected[] = {
+        1234, 25, 54321, (double)27.1f, (double)30.2f, (double)27.1f, (double)30.2f,
+    };
+    assert(captured->count == 8 + DIAGNOSTIC_SERIES);
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         const prometheus_sample_t *sample = &captured->samples[i];
         assert(strcmp(sample->name, names[i]) == 0);
@@ -236,8 +241,8 @@ static void assert_air_quality_samples(const captured_samples_t *captured, bool 
         if (valid) assert(sample->value == expected[i]);
         else assert(isnan(sample->value));
     }
-    assert(strcmp(captured->samples[5].name, "baby_sensor_online") == 0);
-    assert(captured->samples[5].value == (valid ? 1 : 0));
+    assert(strcmp(captured->samples[7].name, "baby_sensor_online") == 0);
+    assert(captured->samples[7].value == (valid ? 1 : 0));
 }
 
 static void export_and_print(void)
@@ -280,6 +285,26 @@ int main(int argc, char **argv)
             }
             const air_quality_sensor_reading_t reading = {6, 0, 362, -1.0f, 26.1f};
             prometheus_server_update_air_quality_reading(&reading, true);
+            export_and_print();
+        } else if (strcmp(argv[1], "new_compensated") == 0) {
+            g_temperature_offset_centi_c = 100;
+            const air_quality_sensor_reading_t reading = {6, 0, 362, 26.0f, 50.0f};
+            float temperature_c, humidity_percent;
+            climate_compensate(reading.temperature_c, reading.humidity_percent,
+                               g_temperature_offset_centi_c, &temperature_c, &humidity_percent);
+            prometheus_server_update_air_quality_reading(&reading, true);
+            captured_samples_t captured = {0};
+            assert(prometheus_metrics_visit(capture_sample, &captured) == ESP_OK);
+            assert(captured.count == 8 + DIAGNOSTIC_SERIES);
+            assert(strcmp(captured.samples[3].name, "baby_temperature_celsius") == 0);
+            assert(captured.samples[3].value == (double)temperature_c);
+            assert(strcmp(captured.samples[4].name, "baby_humidity_percent") == 0);
+            assert(captured.samples[4].value == (double)humidity_percent);
+            assert(captured.samples[5].value == (double)26.0f);
+            assert(captured.samples[6].value == (double)50.0f);
+            assert(temperature_c == 25.0f);
+            assert(humidity_percent > 50.0f && humidity_percent < 100.0f);
+            reset_response();
             export_and_print();
         } else if (strcmp(argv[1], "new_maximum") == 0) {
             const air_quality_sensor_reading_t reading = {

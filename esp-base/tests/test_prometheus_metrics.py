@@ -37,6 +37,7 @@ class PrometheusMetricsTests(unittest.TestCase):
                 "-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=1",
                 "-I", str(TEST_DIR / "prometheus_mocks"),
                 str(TEST_DIR / "prometheus_host_test.c"),
+                str(TEST_DIR.parent / "main" / "climate_compensation.c"),
                 "-o", str(cls.binary),
             ],
             capture_output=True, text=True, timeout=30,
@@ -85,9 +86,9 @@ class PrometheusMetricsTests(unittest.TestCase):
                     self.assertTrue(name.endswith("_total"))
                     self.assertRegex(value, r"^\d+$")
                 samples[name, target] = value
-        self.assertEqual(len(help_names), 24 if new_sensor else 22)
+        self.assertEqual(len(help_names), 26 if new_sensor else 22)
         self.assertEqual(set(types), help_names)
-        self.assertEqual(len(samples), 33 if new_sensor else 31)
+        self.assertEqual(len(samples), 35 if new_sensor else 31)
         for name in help_names:
             expected_targets = {"gateway", "internet"} if name.startswith("baby_network_probe_") else {None}
             self.assertEqual({target for sample, target in samples if sample == name}, expected_targets)
@@ -106,6 +107,8 @@ class PrometheusMetricsTests(unittest.TestCase):
         self.assertEqual(samples["baby_eco2_ppm", None], "54321")
         self.assertAlmostEqual(float(samples["baby_temperature_celsius", None]), 27.1, places=5)
         self.assertAlmostEqual(float(samples["baby_humidity_percent", None]), 30.2, places=5)
+        self.assertAlmostEqual(float(samples["baby_temperature_raw_celsius", None]), 27.1, places=5)
+        self.assertAlmostEqual(float(samples["baby_humidity_raw_percent", None]), 30.2, places=5)
         self.assertEqual(samples["baby_sensor_online", None], "1")
         self.assertEqual(samples["baby_wifi_rssi_dbm", None], "-56")
 
@@ -129,9 +132,19 @@ class PrometheusMetricsTests(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 samples = self.new_sensor_samples(scenario)
                 for name in ("baby_voc_ug_m3", "baby_hcho_ug_m3", "baby_eco2_ppm",
-                             "baby_temperature_celsius", "baby_humidity_percent"):
+                             "baby_temperature_celsius", "baby_humidity_percent",
+                             "baby_temperature_raw_celsius", "baby_humidity_raw_percent"):
                     self.assertEqual(samples[name, None], "NaN")
                 self.assertEqual(samples["baby_sensor_online", None], "0")
+
+    def test_configured_offset_corrects_temperature_and_keeps_raw(self):
+        samples = self.new_sensor_samples("new_compensated")
+        self.assertAlmostEqual(float(samples["baby_temperature_celsius", None]), 25.0, places=5)
+        self.assertAlmostEqual(float(samples["baby_temperature_raw_celsius", None]), 26.0, places=5)
+        self.assertAlmostEqual(float(samples["baby_humidity_raw_percent", None]), 50.0, places=5)
+        corrected = float(samples["baby_humidity_percent", None])
+        self.assertGreater(corrected, 53.0)
+        self.assertLess(corrected, 53.2)
 
     def test_new_sensor_recovers_only_with_a_fresh_reading(self):
         samples = self.new_sensor_samples("new_recovery")

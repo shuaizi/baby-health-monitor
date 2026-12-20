@@ -37,6 +37,7 @@ class DisplayStateTests(unittest.TestCase):
                     f"-DCONFIG_BABY_HEALTH_SENSOR_TVOC301={legacy}",
                     "-I", str(TEST_DIR / "display_state_mocks"),
                     str(TEST_DIR / "display_state_host_test.c"),
+                    str(TEST_DIR.parent / "main" / "climate_compensation.c"),
                     "-o", str(binary),
                 ]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=30)
