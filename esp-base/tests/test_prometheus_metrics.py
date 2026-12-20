@@ -34,6 +34,7 @@ class PrometheusMetricsTests(unittest.TestCase):
         result = subprocess.run(
             compiler + [
                 "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=1",
                 "-I", str(TEST_DIR / "prometheus_mocks"),
                 str(TEST_DIR / "prometheus_host_test.c"),
                 "-o", str(cls.binary),

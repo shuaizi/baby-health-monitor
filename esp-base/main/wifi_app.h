@@ -25,6 +25,10 @@ esp_err_t wifi_app_init_sta(const char *ssid, const char *password);
  */
 bool wifi_app_is_connected(void);
 
+/** After STA initialization, block until IPv4 is available and return the
+ * connection generation. Does not read RSSI or poll the Wi-Fi driver. */
+uint32_t wifi_app_wait_for_ip(void);
+
 /**
  * @brief Get assigned IP address as a string.
  *
@@ -48,7 +52,8 @@ typedef struct {
     double connected_seconds;          /**< Duration of the current uninterrupted IPv4 session. */
 } wifi_app_snapshot_t;
 
-/** Read current state safely across tasks. RSSI can be unavailable independently of connection state. */
+/** Read current state safely across tasks. With network monitoring off, RSSI
+ * is unavailable and diagnostic counters and session duration stay zero. */
 void wifi_app_get_snapshot(wifi_app_snapshot_t *out);
 
 #ifdef __cplusplus

@@ -20,22 +20,25 @@ class WifiAppTests(unittest.TestCase):
             raise unittest.SkipTest("A host C compiler is required")
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="wifi-app-tests-")
         cls.addClassCleanup(cls.temp_dir.cleanup)
-        cls.binary = Path(cls.temp_dir.name) / "wifi_app_test"
-        result = subprocess.run(
-            compiler + [
+        cls.binaries = {}
+        for mode in ("enabled", "disabled"):
+            binary = Path(cls.temp_dir.name) / mode
+            command = compiler + [
                 "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-I", str(TEST_DIR / "wifi_app_mocks"),
                 str(TEST_DIR / "wifi_app_host_test.c"),
-                "-o", str(cls.binary),
-            ],
-            capture_output=True, text=True, timeout=30,
-        )
-        if result.returncode:
-            raise RuntimeError("Wi-Fi host harness compilation failed:\n" + result.stderr)
+                "-o", str(binary),
+            ]
+            if mode == "enabled":
+                command.append("-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=1")
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            if result.returncode:
+                raise RuntimeError("Wi-Fi host harness compilation failed:\n" + result.stderr)
+            cls.binaries[mode] = binary
 
-    def run_scenario(self, scenario):
+    def run_scenario(self, scenario, mode="enabled"):
         result = subprocess.run(
-            [str(self.binary), scenario], capture_output=True, text=True, timeout=5,
+            [str(self.binaries[mode]), scenario], capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -59,6 +62,18 @@ class WifiAppTests(unittest.TestCase):
 
     def test_existing_retry_limit_and_lost_ip_subscription(self):
         self.run_scenario("retry_limit")
+
+    def test_wait_for_ip_ignores_diagnostics(self):
+        self.run_scenario("wait_for_ip")
+
+    def test_monitor_off_keeps_connection_but_skips_rssi_timers_and_counters(self):
+        self.run_scenario("monitor_off", mode="disabled")
+
+    def test_event_group_failure_aborts_before_network_start(self):
+        self.run_scenario("event_allocation_failure", mode="disabled")
+
+    def test_power_save_failure_does_not_break_connectivity(self):
+        self.run_scenario("power_save_failure", mode="disabled")
 
 
 if __name__ == "__main__":

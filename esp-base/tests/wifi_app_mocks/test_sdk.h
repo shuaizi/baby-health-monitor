@@ -9,6 +9,7 @@
 typedef int esp_err_t;
 #define ESP_OK 0
 #define ESP_FAIL -1
+#define ESP_ERR_NO_MEM 102
 #define ESP_ERR_NVS_NO_FREE_PAGES 100
 #define ESP_ERR_NVS_NEW_VERSION_FOUND 101
 #define ESP_ERROR_CHECK(expression) assert((expression) == ESP_OK)
@@ -57,6 +58,7 @@ typedef struct { int unused; } wifi_init_config_t;
 #define WIFI_AUTH_OPEN 1
 #define WPA3_SAE_PWE_BOTH 1
 #define WIFI_MODE_STA 1
+#define WIFI_PS_MIN_MODEM 1
 #define WIFI_IF_STA 1
 #define WIFI_REASON_NO_AP_FOUND 200
 #define WIFI_REASON_AUTH_EXPIRE 2
@@ -79,6 +81,7 @@ esp_err_t esp_wifi_connect(void);
 esp_err_t esp_wifi_set_mode(int mode);
 esp_err_t esp_wifi_set_config(int interface, const wifi_config_t *config);
 esp_err_t esp_wifi_start(void);
+esp_err_t esp_wifi_set_ps(int mode);
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *info);
 esp_err_t nvs_flash_init(void);
 esp_err_t nvs_flash_erase(void);

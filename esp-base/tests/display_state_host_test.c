@@ -24,6 +24,12 @@ static unsigned sensor_init_calls;
 static unsigned sensor_read_calls;
 static unsigned sensor_update_calls;
 static esp_err_t sensor_result = ESP_OK;
+static esp_err_t pm_result = ESP_OK;
+static esp_err_t lock_result = ESP_OK;
+static struct esp_pm_lock { bool held; } rx_lock;
+static bool pm_configured;
+static bool light_sleep;
+static bool lock_deleted;
 static bool sensor_online;
 static const sensor_reading_t *last_sensor_update;
 
@@ -114,6 +120,45 @@ void esp_chip_info(esp_chip_info_t *info) { (void)info; abort(); }
 esp_err_t esp_flash_get_size(void *chip, uint32_t *size) { (void)chip; (void)size; abort(); }
 uint32_t esp_get_minimum_free_heap_size(void) { abort(); }
 void vTaskDelay(TickType_t ticks) { (void)ticks; abort(); }
+TickType_t xTaskGetTickCount(void) { abort(); }
+
+esp_err_t esp_pm_lock_create(int type, int arg, const char *name, esp_pm_lock_handle_t *handle)
+{
+    assert(type == ESP_PM_NO_LIGHT_SLEEP && arg == 0 && name);
+    if (lock_result == ESP_OK) *handle = &rx_lock;
+    return lock_result;
+}
+
+esp_err_t esp_pm_configure(const void *settings)
+{
+    const esp_pm_config_t *config = settings;
+    assert(config->min_freq_mhz == 40 && config->max_freq_mhz == 160);
+    assert(config->light_sleep_enable == (lock_result == ESP_OK));
+    pm_configured = true;
+    light_sleep = config->light_sleep_enable && pm_result == ESP_OK;
+    return pm_result;
+}
+
+esp_err_t esp_pm_lock_acquire(esp_pm_lock_handle_t lock)
+{
+    assert(lock == &rx_lock && !lock->held && !lock_deleted);
+    lock->held = true;
+    return ESP_OK;
+}
+
+esp_err_t esp_pm_lock_release(esp_pm_lock_handle_t lock)
+{
+    assert(lock == &rx_lock && lock->held);
+    lock->held = false;
+    return ESP_OK;
+}
+
+esp_err_t esp_pm_lock_delete(esp_pm_lock_handle_t lock)
+{
+    assert(lock == &rx_lock && !lock->held);
+    lock_deleted = true;
+    return ESP_OK;
+}
 /* Only the selected driver's symbols are provided: linking also verifies
  * that the other sensor is never initialized/read by the production main. */
 esp_err_t selected_init(const sensor_config_t *config)
@@ -126,6 +171,7 @@ esp_err_t selected_init(const sensor_config_t *config)
 }
 esp_err_t selected_read(sensor_reading_t *reading, uint32_t timeout_ms)
 {
+    assert(rx_lock.held == light_sleep);
     assert(timeout_ms == 3000);
     ++sensor_read_calls;
     if (sensor_result == ESP_OK) *reading = sample;
@@ -145,6 +191,7 @@ static void test_sensor_selection(void)
     assert(sensor_init_calls == 1);
     sensor_reading_t reading = {0};
     assert(read_sensor(&reading, 3000) == ESP_OK);
+    assert(!rx_lock.held);
     assert(sensor_read_calls == 1);
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
     assert(reading.tvoc == sample.tvoc && reading.co2 == sample.co2);
@@ -158,6 +205,7 @@ static void test_sensor_selection(void)
     assert(sensor_update_calls == 1 && sensor_online && last_sensor_update == &reading);
     sensor_result = ESP_ERR_TIMEOUT;
     assert(read_sensor(&reading, 3000) == ESP_ERR_TIMEOUT);
+    assert(!rx_lock.held);
     update_sensor_reading(NULL, false);
     assert(sensor_update_calls == 2 && !sensor_online && last_sensor_update == NULL);
     sensor_result = ESP_FAIL;
@@ -178,7 +226,7 @@ esp_err_t prometheus_server_start(void)
 {
     assert(wifi_calls == 1);
     assert(wifi_result == ESP_OK);
-    assert(monitor_calls == 1);
+    assert(monitor_calls == CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED);
     ++http_calls;
     return http_result;
 }
@@ -217,7 +265,7 @@ static void test_network_configured(esp_err_t wifi_error, esp_err_t http_error)
     init_network();
     assert(wifi_calls == 1);
     assert(http_calls == (wifi_error == ESP_OK ? 1U : 0U));
-    assert(monitor_calls == (wifi_error == ESP_OK ? 1U : 0U));
+    assert(monitor_calls == (wifi_error == ESP_OK && CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED));
     assert(push_calls == (wifi_error == ESP_OK ? 1U : 0U));
 }
 
@@ -338,6 +386,22 @@ int main(int argc, char **argv)
     const char *scenario = argv[1];
     if (strcmp(scenario, "sensor_selection") == 0) {
         test_sensor_selection();
+    } else if (strcmp(scenario, "power") == 0 || strcmp(scenario, "power_no_lock") == 0 ||
+               strcmp(scenario, "power_error") == 0) {
+        if (strcmp(scenario, "power_no_lock") == 0) lock_result = ESP_FAIL;
+        if (strcmp(scenario, "power_error") == 0) pm_result = ESP_FAIL;
+        init_power_management();
+        assert(pm_configured && (sensor_rx_lock != NULL) == light_sleep);
+        assert(lock_deleted == (pm_result != ESP_OK));
+        test_sensor_selection();
+#if !CONFIG_BABY_HEALTH_SENSOR_TVOC301
+        assert(sensor_idle_ticks(1000, 30) == 770);
+        assert(sensor_idle_ticks(500, 0) == 300);
+        assert(sensor_idle_ticks(2000, 0) == 800);
+        assert(sensor_idle_ticks(1000, 820) == 0);
+        assert(sensor_idle_ticks(100, 0) == 0);
+        assert(sensor_idle_ticks(0, 0) == 0);
+#endif
     } else if (strcmp(scenario, "network_unconfigured") == 0) {
         test_network_unconfigured();
     } else if (strcmp(scenario, "network_normal") == 0) {

@@ -27,12 +27,13 @@ class DisplayStateTests(unittest.TestCase):
         cls.addClassCleanup(cls.temp_dir.cleanup)
         cls.binaries = {}
         for legacy in (0, 1):
-            for enabled, wifi_configured in product((0, 1), repeat=2):
-                binary = Path(cls.temp_dir.name) / f"display_state_{legacy}_{enabled}_{wifi_configured}"
+            for enabled, wifi_configured, monitor in product((0, 1), repeat=3):
+                binary = Path(cls.temp_dir.name) / f"display_state_{legacy}_{enabled}_{wifi_configured}_{monitor}"
                 command = compiler + [
                     "-std=c11", "-Wall", "-Wextra", "-Werror",
                     f"-DCONFIG_BABY_HEALTH_DISPLAY_ENABLED={enabled}",
                     f"-DTEST_WIFI_CONFIGURED={wifi_configured}",
+                    f"-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED={monitor}",
                     f"-DCONFIG_BABY_HEALTH_SENSOR_TVOC301={legacy}",
                     "-I", str(TEST_DIR / "display_state_mocks"),
                     str(TEST_DIR / "display_state_host_test.c"),
@@ -47,19 +48,28 @@ class DisplayStateTests(unittest.TestCase):
                         f"wifi_configured={wifi_configured}, legacy={legacy}; "
                         "compiler output withheld to avoid exposing credentials."
                     )
-                cls.binaries[legacy, enabled, wifi_configured] = binary
+                cls.binaries[legacy, enabled, wifi_configured, monitor] = binary
 
-    def run_scenario(self, scenario, enabled=1, wifi_configured=1):
+    def run_scenario(self, scenario, enabled=1, wifi_configured=1, monitor=0):
         for legacy in (0, 1):
             with self.subTest(legacy_sensor=legacy):
                 result = subprocess.run(
-                    [str(self.binaries[legacy, enabled, wifi_configured]), scenario],
+                    [str(self.binaries[legacy, enabled, wifi_configured, monitor]), scenario],
                     capture_output=True, text=True, timeout=5,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_only_selected_sensor_uses_original_uart_pins_and_metric_sink(self):
         self.run_scenario("sensor_selection")
+
+    def test_automatic_sleep_protects_uart_and_preserves_sampling_period(self):
+        self.run_scenario("power")
+
+    def test_missing_uart_lock_falls_back_to_dfs(self):
+        self.run_scenario("power_no_lock")
+
+    def test_pm_configuration_error_preserves_sampling(self):
+        self.run_scenario("power_error")
 
     def test_build_option_off_skips_all_display_work(self):
         self.run_scenario("disabled", enabled=0)
@@ -100,6 +110,7 @@ class DisplayStateTests(unittest.TestCase):
         for enabled in (0, 1):
             with self.subTest(display_enabled=enabled):
                 self.run_scenario("network_normal", enabled)
+                self.run_scenario("network_normal", enabled, monitor=1)
 
     def test_wifi_initialization_error_skips_http_startup(self):
         for enabled in (0, 1):
@@ -114,7 +125,7 @@ class DisplayStateTests(unittest.TestCase):
     def test_monitor_startup_error_does_not_block_http(self):
         for enabled in (0, 1):
             with self.subTest(display_enabled=enabled):
-                self.run_scenario("network_monitor_error", enabled)
+                self.run_scenario("network_monitor_error", enabled, monitor=1)
 
 
 if __name__ == "__main__":

@@ -32,7 +32,8 @@ typedef struct {
 
 typedef esp_err_t (*prometheus_sample_visitor_t)(const prometheus_sample_t *, void *);
 
-/* Shared pull/push snapshot. Callbacks run after locks are released. Sample
+/* Shared pull/push snapshot. Wi-Fi and probe metrics are only collected when
+ * the network monitor is enabled. Callbacks run after locks are released. Sample
  * pointers are valid only during each callback. No sensor lock is held during
  * HTTP chunk output or binary encoding. */
 esp_err_t prometheus_metrics_visit(prometheus_sample_visitor_t visitor, void *context);

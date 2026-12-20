@@ -1,4 +1,4 @@
-"""Five-in-one snapshot parity between HTTP and real Snappy/protobuf encoding."""
+"""Sensor snapshot parity between HTTP and real Snappy/protobuf encoding."""
 
 import math
 import os
@@ -19,9 +19,12 @@ SENSOR_NAMES = {
     "baby_voc_ug_m3", "baby_hcho_ug_m3", "baby_eco2_ppm",
     "baby_temperature_celsius", "baby_humidity_percent",
 }
+LEGACY_NAMES = {"baby_tvoc_ug_m3", "baby_ch2o_mg_m3", "baby_co2_ppm"}
 
 
 class AirQualityRemoteWriteTests(unittest.TestCase):
+    network_monitor = False
+
     @classmethod
     def setUpClass(cls):
         compiler = shlex.split(os.environ.get("CC", "cc"))
@@ -30,6 +33,8 @@ class AirQualityRemoteWriteTests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="air-quality-remote-write-")
         cls.addClassCleanup(cls.temp_dir.cleanup)
         cls.binary = Path(cls.temp_dir.name) / "air_quality_remote_write_test"
+        if cls.network_monitor:
+            compiler.append("-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=1")
         result = subprocess.run(
             compiler + [
                 "-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -58,8 +63,10 @@ class AirQualityRemoteWriteTests(unittest.TestCase):
             self.assertIsNotNone(match, line)
             name, target, value = match.groups()
             expected[name, target] = float(value)
-        self.assertEqual(len(series), 33)
-        self.assertEqual(len(expected), 33)
+        names = LEGACY_NAMES if scenario == "legacy" else SENSOR_NAMES
+        sensor_keys = {(name, None) for name in names | {"baby_sensor_online"}}
+        self.assertEqual(len(series), len(sensor_keys) + (27 if self.network_monitor else 0))
+        self.assertEqual(len(expected), len(series))
         actual = {}
         for labels, (value, timestamp, bits) in series.items():
             labels = dict(labels)
@@ -75,16 +82,23 @@ class AirQualityRemoteWriteTests(unittest.TestCase):
             else:
                 self.assertTrue(math.isclose(value, text_value, rel_tol=1e-8), (value, text_value))
         self.assertEqual(set(actual), set(expected))
-        for name in ("baby_tvoc_ug_m3", "baby_ch2o_mg_m3", "baby_co2_ppm"):
-            self.assertNotIn((name, None), actual)
+        self.assertEqual({key for key in actual if not key[0].startswith(("baby_wifi_", "baby_network_"))},
+                         sensor_keys)
         return actual
 
-    def test_all_33_samples_and_native_units_match_http(self):
+    def test_all_samples_and_native_units_match_http(self):
         values = self.fixture_pair("normal")
         self.assertEqual(values["baby_voc_ug_m3", None], 1234)
         self.assertEqual(values["baby_hcho_ug_m3", None], 25)
         self.assertEqual(values["baby_eco2_ppm", None], 54321)
         self.assertAlmostEqual(values["baby_temperature_celsius", None], 27.1, places=5)
+
+    def test_legacy_sensor_metrics_match_http(self):
+        values = self.fixture_pair("legacy")
+        self.assertEqual(values["baby_tvoc_ug_m3", None], 1.234)
+        self.assertEqual(values["baby_ch2o_mg_m3", None], 0.025)
+        self.assertEqual(values["baby_co2_ppm", None], 54.321)
+        self.assertEqual(values["baby_sensor_online", None], 1)
 
     def test_missing_or_failed_readings_push_nan_not_stale_values(self):
         for scenario in ("initial", "offline", "null_online"):
@@ -102,8 +116,12 @@ class AirQualityRemoteWriteTests(unittest.TestCase):
                 self.assertEqual(values["baby_hcho_ug_m3", None], 0)
                 self.assertEqual(values["baby_sensor_online", None], 1)
 
-    def test_all_33_samples_fit_with_maximum_label_lengths(self):
+    def test_all_samples_fit_with_maximum_label_lengths(self):
         self.fixture_pair("max_labels")
+
+
+class AirQualityWithDiagnosticsTests(AirQualityRemoteWriteTests):
+    network_monitor = True
 
 
 if __name__ == "__main__":

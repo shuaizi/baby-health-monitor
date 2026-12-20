@@ -7,7 +7,7 @@ prometheus.scrape "baby_health" {
     "instance"    = "esp32s3-01",
   }]
   metrics_path    = "/metrics"
-  scrape_interval = "15s"
+  scrape_interval = "60s"
   scrape_timeout  = "5s"
   forward_to      = [prometheus.relabel.baby_health.receiver]
 }

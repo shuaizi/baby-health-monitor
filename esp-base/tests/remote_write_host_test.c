@@ -69,7 +69,7 @@ static void fixture_pair(const char *name)
     assert(remote_write_begin(&encoder, buffer, sizeof(buffer),
                               "baby-health-monitor", "esp32s3-01", SAMPLE_TIMESTAMP_MS));
     assert(prometheus_metrics_visit(encode_sample, &encoder) == ESP_OK);
-    assert(wifi_snapshot_calls == 1 && network_snapshot_calls == 1);
+    assert_snapshot_calls();
     size_t length = 0;
     assert(remote_write_finish(&encoder, &length));
     print_hex(buffer, length);

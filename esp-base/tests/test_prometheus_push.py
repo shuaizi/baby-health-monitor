@@ -57,7 +57,7 @@ SCENARIOS = (
     "success_2xx", "retry_payload", "expired_batch", "clock_rollback", "reconnect",
     "wifi_offline", "ntp_unsynced", "boot_clock", "clock_error", "sntp_init_failure",
     "sntp_start_failure", "unsafe_logging", "client_init_failure", "header_failure",
-    "snapshot_failure",
+    "snapshot_failure", "diagnostics_enabled",
     "http_401_perform_failure", "stale_status_after_success", "partial_2xx_failure",
 )
 

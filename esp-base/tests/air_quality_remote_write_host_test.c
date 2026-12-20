@@ -18,6 +18,8 @@ int main(int argc, char **argv)
     assert(argc == 2);
     if (strcmp(argv[1], "initial") == 0) {
         assert(prometheus_metrics_init() == ESP_OK);
+    } else if (strcmp(argv[1], "legacy") == 0) {
+        set_normal_fixture();
     } else {
         set_normal_fixture();
         set_air_quality_fixture();
@@ -48,7 +50,7 @@ int main(int argc, char **argv)
     assert(remote_write_begin(&encoder, buffer, sizeof(buffer), job, instance,
                               INT64_C(1790769600123)));
     assert(prometheus_metrics_visit(encode_air_quality_sample, &encoder) == ESP_OK);
-    assert(wifi_snapshot_calls == 1 && network_snapshot_calls == 1);
+    assert_snapshot_calls();
     size_t length = 0;
     assert(remote_write_finish(&encoder, &length));
     for (size_t i = 0; i < length; i++) printf("%02x", buffer[i]);

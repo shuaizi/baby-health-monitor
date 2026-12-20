@@ -13,6 +13,7 @@
 #include "driver/gpio.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
+#include "esp_pm.h"
 #include "esp_system.h"
 #include "ssd1306.h"
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
@@ -28,7 +29,9 @@ typedef air_quality_sensor_reading_t sensor_reading_t;
 #endif
 #include "wifi_app.h"
 #include "prometheus_server.h"
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
 #include "network_monitor.h"
+#endif
 #include "prometheus_push.h"
 
 
@@ -45,6 +48,55 @@ typedef struct {
     ssd1306_device_t *device;
     bool enabled;
 } display_state_t;
+
+static esp_pm_lock_handle_t sensor_rx_lock;
+
+static void init_power_management(void)
+{
+#if CONFIG_PM_ENABLE
+    esp_pm_config_t config = {
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz = CONFIG_XTAL_FREQ,
+    };
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
+    /* A UART wakeup can lose the start of an unsolicited frame. Only enable
+     * automatic sleep if we can protect reception without locking CPU speed. */
+    esp_err_t lock_result = esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "sensor_rx", &sensor_rx_lock);
+    if (lock_result == ESP_OK) {
+        config.light_sleep_enable = true;
+    } else {
+        printf("Sensor RX lock unavailable: %s; using DFS only.\n", esp_err_to_name(lock_result));
+    }
+#endif
+    esp_err_t result = esp_pm_configure(&config);
+    if (result != ESP_OK) {
+        if (sensor_rx_lock) {
+            esp_pm_lock_delete(sensor_rx_lock);
+            sensor_rx_lock = NULL;
+        }
+        printf("Power management configuration failed: %s\n", esp_err_to_name(result));
+        return;
+    }
+    printf("DFS: %d-%d MHz, automatic light sleep: %s\n", config.min_freq_mhz,
+           config.max_freq_mhz, config.light_sleep_enable ? "on" : "off");
+#endif
+}
+
+#if !CONFIG_BABY_HEALTH_SENSOR_TVOC301
+/* Measure the frame period before sleeping. The five-in-one typically sends
+ * every second; wake at least 200 ms early and never wait more than 800 ms.
+ * Time spent rendering the display is part of the window, not added to it. */
+static TickType_t sensor_idle_ticks(TickType_t period, TickType_t processing)
+{
+    const TickType_t margin = pdMS_TO_TICKS(200);
+    const TickType_t limit = pdMS_TO_TICKS(800);
+    TickType_t window = period > margin ? period - margin : 0;
+    if (window > limit) {
+        window = limit;
+    }
+    return window > processing ? window - processing : 0;
+}
+#endif
 
 static void init_led(void)
 {
@@ -165,11 +217,18 @@ static esp_err_t init_sensor(void)
 
 static esp_err_t read_sensor(sensor_reading_t *reading, uint32_t timeout_ms)
 {
+    if (sensor_rx_lock) {
+        ESP_ERROR_CHECK(esp_pm_lock_acquire(sensor_rx_lock));
+    }
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
-    return tvoc301_read(reading, timeout_ms);
+    esp_err_t result = tvoc301_read(reading, timeout_ms);
 #else
-    return air_quality_sensor_read(reading, timeout_ms);
+    esp_err_t result = air_quality_sensor_read(reading, timeout_ms);
 #endif
+    if (sensor_rx_lock) {
+        ESP_ERROR_CHECK(esp_pm_lock_release(sensor_rx_lock));
+    }
+    return result;
 }
 
 static void update_sensor_reading(const sensor_reading_t *reading, bool online)
@@ -195,10 +254,12 @@ static void init_network(void)
         return;
     }
 
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
     result = network_monitor_start();
     if (result != ESP_OK) {
         printf("Network monitor initialization failed: %s; sensor and HTTP service continue.\n", esp_err_to_name(result));
     }
+#endif
 
     result = prometheus_server_start();
     if (result != ESP_OK) {
@@ -255,12 +316,20 @@ void app_main(void)
         return;
     }
 
+    init_power_management();
     init_network();
 
+#if !CONFIG_BABY_HEALTH_SENSOR_TVOC301
+    TickType_t previous_frame = 0;
+    bool have_previous_frame = false;
+#endif
     while (true) {
         sensor_reading_t reading;
 
         result = read_sensor(&reading, 3000);
+#if !CONFIG_BABY_HEALTH_SENSOR_TVOC301
+        const TickType_t received = xTaskGetTickCount();
+#endif
         if (result == ESP_OK) {
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
             printf("TVOC=%u, CH2O=%u, CO2=%u\n", reading.tvoc, reading.ch2o, reading.co2);
@@ -281,11 +350,19 @@ void app_main(void)
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
         vTaskDelay(pdMS_TO_TICKS(1000));
 #else
-        /* The new module supplies its own reporting cadence. Blocking UART
-         * reads pace successful samples; an extra one-second sleep would
-         * gradually build a backlog of old measurements in the RX buffer. */
         if (result != ESP_OK) {
+            have_previous_frame = false;
             vTaskDelay(pdMS_TO_TICKS(1000));
+        } else if (sensor_rx_lock) {
+            if (have_previous_frame) {
+                TickType_t idle = sensor_idle_ticks(received - previous_frame,
+                                                    xTaskGetTickCount() - received);
+                if (idle) {
+                    vTaskDelay(idle);
+                }
+            }
+            previous_frame = received;
+            have_previous_frame = true;
         }
 #endif
     }

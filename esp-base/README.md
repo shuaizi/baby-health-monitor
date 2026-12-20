@@ -47,6 +47,30 @@ file. The same warning applies to the cloud token below. After `idf.py fullclean
 the local `sdkconfig` is retained, but operations
 that recreate/reset it require checking or entering credentials again.
 
+### Low-power Wi-Fi operation
+
+The ESP32-S3 stays associated using `WIFI_PS_MIN_MODEM`. With
+`CONFIG_PM_ENABLE=y` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE=y`, the application
+configures dynamic frequency scaling (40–160 MHz with the current defaults)
+and automatic light sleep. The local HTTP endpoint stays available. The cloud
+task waits for an IP event and sleeps between uploads. HTTP connections can
+be reused without periodic TCP keepalive probes.
+
+UART1 uses the crystal clock on ESP32-S3. While waiting for a complete frame
+the task blocks light sleep, since waking on a UART byte can lose that byte.
+After two valid five-in-one frames, the task allows idle time up to 800 ms
+after each frame, reserving 200 ms before the next expected report and
+subtracting display/processing time. A timeout resets this estimate. When
+the RX lock cannot be created, only frequency scaling is enabled.
+
+Existing `sdkconfig` values override defaults. When upgrading, enable the two
+options above, disable `CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED` and set
+`CONFIG_BABY_HEALTH_CLOUD_INTERVAL_SECONDS=60` if using direct push. After
+flashing, check the DFS / light-sleep startup log, UART frame cadence and
+cloud acceptance messages. Use the COM bridge for logging; native USB can
+disconnect during sleep. Compare average current across several upload cycles
+with the same sensor, screen, power source and Wi-Fi conditions.
+
 ### UART air-quality sensor
 
 In `idf.py menuconfig` -> **Baby Health Monitor -> UART air-quality sensor**,
@@ -109,13 +133,17 @@ the final line. The display remains optional.
 The legacy selection continues to export `baby_tvoc_ug_m3`,
 `baby_ch2o_mg_m3` and `baby_co2_ppm` with their existing units and behavior;
 these are not emitted by the new selection. Both modes share
-`baby_sensor_online` and the Wi-Fi/network metrics. New and old metric names
+`baby_sensor_online`. New and old metric names
 are deliberately distinct: the new eCO₂ output must not be silently renamed
 to the old CO₂ metric. Local `/metrics` and direct cloud push use the same
 selected sensor snapshot. The protocol warns that PCB/system heating affects
 temperature and humidity; no calibration or medical accuracy is implied.
 
-### Wi-Fi stability and network probes
+### Optional Wi-Fi stability and network probes
+
+These diagnostics are **off by default**. The firmware skips RSSI collection,
+link statistics and the ICMP task. Neither `/metrics` nor cloud push includes
+`baby_wifi_*` or `baby_network_*`. Connection management and NTP still work.
 
 The `/metrics` endpoint separates three signals instead of treating one public
 ping as a complete Wi-Fi or Internet health check:
@@ -126,7 +154,7 @@ ping as a complete Wi-Fi or Internet health check:
 | Current IPv4 gateway | ICMP success, RTT and packet counters | Reachability through Wi-Fi to the router |
 | Configurable IPv4 target | The same ICMP measurements; default `114.114.114.114` | Reachability to that target through the upstream path |
 
-By default, an independent background task sends **one 32-byte-payload ICMP echo
+When enabled, an independent background task sends **one 32-byte-payload ICMP echo
 per target every 10 seconds**, with a **1-second reply timeout**. Gateway and
 external probes run independently. Targets are bound to the Wi-Fi interface;
 the gateway is obtained from its current IPv4 configuration, not hardcoded.
@@ -136,8 +164,8 @@ power use; it is not a bandwidth/speed test.
 
 In `idf.py menuconfig` -> **Baby Health Monitor**, configure:
 
-- `CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED`: turn active ICMP probing off
-  while retaining passive Wi-Fi metrics.
+- `CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED`: opt in to both Wi-Fi metrics
+  and active ICMP probing.
 - `CONFIG_BABY_HEALTH_NETWORK_PROBE_IPV4`: an IPv4 literal; leave empty for
   gateway-only monitoring. Invalid/non-unicast targets prevent the probe task
   from starting and are logged; the HTTP and sensor services still run.
@@ -217,11 +245,11 @@ and [Prometheus metric naming conventions](https://prometheus.io/docs/practices/
 
 The board can act as a small, best-effort remote_write sender:
 
-`sensor + Wi-Fi + probe snapshot -> protobuf -> raw Snappy -> HTTPS -> Grafana Cloud`
+`sensor snapshot -> protobuf -> raw Snappy -> HTTPS -> Grafana Cloud`
 
-This sends all **24 metric families / 33 series** in the default five-in-one
-mode, or **22 families / 31 series** in legacy TVOC301 mode, through the same
-snapshot visitor used by `/metrics`; the local HTTP endpoint remains available.
+By default this sends **6 series** in five-in-one mode (5 readings and sensor
+status) or **4 series** for TVOC301, using the same snapshot as `/metrics`.
+Opting into network diagnostics adds 27 series to either mode.
 It is not a POST of the `/metrics` text and does not require Pushgateway, Alloy,
 port forwarding, or a permanently awake Mac.
 
@@ -244,7 +272,7 @@ and review that layout separately before flashing.
 | `CONFIG_BABY_HEALTH_CLOUD_TOKEN` | Empty; enter your Cloud Access Policy token locally |
 | `CONFIG_BABY_HEALTH_CLOUD_JOB` | `baby-health-monitor` |
 | `CONFIG_BABY_HEALTH_CLOUD_INSTANCE` | `esp32s3-01`; unique and stable per board |
-| `CONFIG_BABY_HEALTH_CLOUD_INTERVAL_SECONDS` | 15 seconds after a successful request; configurable 15–3600 |
+| `CONFIG_BABY_HEALTH_CLOUD_INTERVAL_SECONDS` | 60 seconds after a successful request; configurable 15–3600 |
 | `CONFIG_BABY_HEALTH_CLOUD_TIMEOUT_MS` | 10000 ms network timeout |
 | `CONFIG_BABY_HEALTH_CLOUD_NTP_SERVER` | `ntp.aliyun.com`; change if your network requires another NTP server |
 
@@ -397,11 +425,12 @@ python3 -m unittest discover -s esp-base/tests -p 'test_*.py' -v
 
 These tests compile the production drivers, startup helpers, Wi-Fi event state,
 ICMP monitor, HTTP metrics handler and cloud-push task with mocked hardware/ESP-IDF interfaces.
-They cover display detection and cleanup, network startup, probe success and
+They cover power configuration, UART sleep locks, frame timing, display
+detection and cleanup, network startup, probe success and
 failure, stale results after reconnect, NTP/clock gating, credential safety,
 HTTP error classification/retries, and the Prometheus wire format. Independent
 Python decoders check raw Snappy and protobuf against the text-exported series
-(33 in five-in-one mode; 31 in legacy mode). Sensor tests also check frame
+(6 or 4 by default; 33 or 31 with diagnostics). Sensor tests also check frame
 validation, fragmented input, recovery from invalid bytes and temperature
 decoding, without needing a connected sensor.
 Only Python's

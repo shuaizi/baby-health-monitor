@@ -212,7 +212,7 @@ static void passive_init(void)
     assert(saved_uart_config.parity == UART_PARITY_DISABLE);
     assert(saved_uart_config.stop_bits == UART_STOP_BITS_1);
     assert(saved_uart_config.flow_ctrl == UART_HW_FLOWCTRL_DISABLE);
-    assert(saved_uart_config.source_clk == UART_SCLK_DEFAULT);
+    assert(saved_uart_config.source_clk == UART_SCLK_XTAL);
     assert(saved_tx == 17 && saved_rx == 18);
     assert(air_quality_sensor_read(NULL, 100) == ESP_ERR_INVALID_ARG);
     assert(read_calls == 0);

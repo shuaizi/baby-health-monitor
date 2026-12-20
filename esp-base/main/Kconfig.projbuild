@@ -34,14 +34,14 @@ menu "Baby Health Monitor"
             Never copy the real value into sdkconfig.defaults or commit it.
 
     config BABY_HEALTH_NETWORK_MONITOR_ENABLED
-        bool "Enable background Wi-Fi connectivity probes"
+        bool "Enable Wi-Fi metrics and background ICMP probes"
         depends on LWIP_IPV4
-        default y
+        default n
         help
-            Probe the current Wi-Fi IPv4 gateway and an optional external IP
-            in the background. Export ICMP success, latency and packet counters
-            via /metrics. ICMP failure alone does not prove an Internet outage.
-            Disabling this option retains passive Wi-Fi signal/drop metrics.
+            Enable RSSI, connection statistics and background pings to the
+            IPv4 gateway and optional external IP. Export these diagnostics
+            through /metrics and cloud push. Leave off for sensor-only metrics
+            and lower power use. Wi-Fi connection and reconnect still work.
 
     if BABY_HEALTH_NETWORK_MONITOR_ENABLED
 
@@ -124,7 +124,7 @@ menu "Baby Health Monitor"
         config BABY_HEALTH_CLOUD_INTERVAL_SECONDS
             int "Cloud reporting interval (seconds)"
             range 15 3600
-            default 15
+            default 60
 
         config BABY_HEALTH_CLOUD_TIMEOUT_MS
             int "HTTPS network timeout (milliseconds)"

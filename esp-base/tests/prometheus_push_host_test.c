@@ -37,7 +37,7 @@ static jmp_buf task_exit;
 static void (*created_task)(void *);
 static void *created_argument;
 static void *live_allocation;
-static unsigned creates, frees, snapshots, visits, init_metrics_calls;
+static unsigned creates, frees, ip_waits, delays, visits, init_metrics_calls;
 static unsigned sntp_inits, sntp_starts, sntp_waits, sntp_deinits;
 static unsigned client_inits, cleanups, header_calls, performs, status_reads;
 static unsigned loop_limit = 200;
@@ -122,18 +122,22 @@ int xTaskCreate(void (*task)(void *), const char *name, uint32_t stack_size,
     created_argument = argument;
     return pdPASS;
 }
-void vTaskDelay(TickType_t ticks) { assert(ticks == 1000); monotonic_us += (int64_t)ticks * 1000; }
+void vTaskDelay(TickType_t ticks)
+{
+    assert(ticks > 0);
+    ++delays;
+    monotonic_us += (int64_t)ticks * 1000;
+}
 void vTaskDelete(void *handle) { assert(handle == NULL); longjmp(task_exit, 1); }
 int64_t esp_timer_get_time(void) { return monotonic_us; }
 uint32_t esp_random(void) { return 0; }
 
-void wifi_app_get_snapshot(wifi_app_snapshot_t *out)
+uint32_t wifi_app_wait_for_ip(void)
 {
-    if (++snapshots > loop_limit) longjmp(task_exit, 2);
-    *out = (wifi_app_snapshot_t){.connected = !is("wifi_offline"), .connection_generation = 1};
-    if (is("expired_batch") && snapshots == 2) monotonic_us += INT64_C(301000000);
-    if (is("reconnect") && snapshots > 1) out->connection_generation = 2;
+    if (++ip_waits > loop_limit || is("wifi_offline")) longjmp(task_exit, 2);
+    if (is("expired_batch") && ip_waits == 2) monotonic_us += INT64_C(301000000);
     if (is("unsafe_logging")) log_level = ESP_LOG_DEBUG;
+    return is("reconnect") && ip_waits > 1 ? 2 : 1;
 }
 
 esp_err_t prometheus_metrics_init(void)
@@ -146,10 +150,11 @@ esp_err_t prometheus_metrics_visit(prometheus_sample_visitor_t visitor, void *co
 {
     visits++;
     if (is("snapshot_failure") && visits == 1) return ESP_ERR_TIMEOUT;
-    prometheus_sample_t gauge = {.name = "baby_wifi_rssi_dbm", .value = -55};
-    prometheus_sample_t counter = {.name = "baby_network_probe_attempts_total", .target = "gateway", .is_counter = true, .counter = 7};
+    prometheus_sample_t gauge = {.name = "baby_temperature_celsius", .value = 25.5};
     esp_err_t result = visitor(&gauge, context);
-    return result == ESP_OK ? visitor(&counter, context) : result;
+    if (result != ESP_OK || !is("diagnostics_enabled")) return result;
+    prometheus_sample_t counter = {.name = "baby_network_probe_attempts_total", .target = "gateway", .is_counter = true, .counter = 7};
+    return visitor(&counter, context);
 }
 
 esp_err_t esp_netif_sntp_init(const esp_sntp_config_t *configuration)
@@ -161,9 +166,9 @@ esp_err_t esp_netif_sntp_init(const esp_sntp_config_t *configuration)
 esp_err_t esp_netif_sntp_start(void) { sntp_starts++; return is("sntp_start_failure") ? ESP_FAIL : ESP_OK; }
 esp_err_t esp_netif_sntp_sync_wait(TickType_t ticks)
 {
-    assert(ticks == 1000);
+    assert(ticks == 10000);
     sntp_waits++;
-    if (is("ntp_unsynced")) { monotonic_us += 1000000; return ESP_ERR_TIMEOUT; }
+    if (is("ntp_unsynced")) { monotonic_us += 10000000; return ESP_ERR_TIMEOUT; }
     return ESP_OK;
 }
 void esp_netif_sntp_deinit(void) { sntp_deinits++; }
@@ -182,7 +187,7 @@ esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *co
     assert(configuration->crt_bundle_attach == esp_crt_bundle_attach);
     assert(configuration->disable_auto_redirect && configuration->max_authorization_retries == -1);
     assert(configuration->timeout_ms == 5000 && configuration->buffer_size_tx >= 2048);
-    assert(configuration->keep_alive_enable);
+    assert(!configuration->keep_alive_enable);
     assert(configuration->event_handler != NULL && configuration->user_data == live_allocation);
     on_http_event = configuration->event_handler;
     event_user_data = configuration->user_data;
@@ -284,7 +289,7 @@ int main(int argc, char **argv)
     if (is("http_401_perform_failure")) { statuses[0] = 401; perform_results[0] = ESP_FAIL; }
     if (is("http_302")) statuses[0] = 302;
     if (is("http_400")) statuses[0] = 400;
-    if (is("success_2xx")) {
+    if (is("success_2xx") || is("diagnostics_enabled")) {
         int sequence[] = {200, 204, 299, 403};
         memcpy(statuses, sequence, sizeof(sequence)); status_count = 4;
     }
@@ -304,13 +309,15 @@ int main(int argc, char **argv)
     }
     if (is("clock_rollback") || is("reconnect")) { statuses[0] = 204; statuses[1] = 403; status_count = 2; }
     if (is("clock_rollback") || is("wifi_offline") || is("ntp_unsynced") || is("boot_clock") ||
-        is("clock_error") || is("client_init_failure") || is("header_failure")) loop_limit = 30;
+        is("clock_error")) loop_limit = 30;
+    if (is("client_init_failure") || is("header_failure")) loop_limit = 5;
     int exit_kind = run_task();
-    if (is("success_2xx")) {
+    if (is("success_2xx") || is("diagnostics_enabled")) {
         assert(exit_kind == 1 && performs == 4 && visits == 4 && client_inits == 1 && cleanups == 1);
         assert(header_calls == 3 && status_reads == 0);
+        assert(delays == 3 && ip_waits == 4);
         for (unsigned i = 1; i < performs; i++) {
-            assert(sent_times[i] - sent_times[i - 1] == INT64_C(15000000));
+            assert(sent_times[i] - sent_times[i - 1] == INT64_C(60000000));
             assert(memcmp(sent[i], sent[i - 1], sent_lengths[i]) != 0);
         }
     } else if (is("retry_payload")) {
@@ -335,8 +342,10 @@ int main(int argc, char **argv)
         assert(exit_kind == 2 && performs == 1 && visits == 1);
     } else if (is("reconnect")) {
         assert(performs == 2 && sntp_inits == 1 && sntp_starts == 2);
+        assert(client_inits == 2 && cleanups == 2);
     } else if (is("wifi_offline")) {
         assert(exit_kind == 2 && performs == 0 && sntp_inits == 0);
+        assert(ip_waits == 1 && delays == 0);
     } else if (is("ntp_unsynced")) {
         assert(exit_kind == 2 && performs == 0 && visits == 0 && sntp_waits == loop_limit);
     } else if (is("boot_clock") || is("clock_error")) {

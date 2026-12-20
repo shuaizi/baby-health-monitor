@@ -121,6 +121,7 @@ class RemoteWriteTests(unittest.TestCase):
         result = subprocess.run(
             compiler + [
                 "-std=c11", "-Wall", "-Wextra", "-Werror",
+                "-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=1",
                 "-I", str(TEST_DIR / "prometheus_mocks"),
                 str(TEST_DIR / "remote_write_host_test.c"),
                 str(TEST_DIR.parent / "main" / "remote_write.c"),

@@ -106,7 +106,14 @@ esp_err_t air_quality_sensor_init(const air_quality_sensor_config_t *config)
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        /* A passive RX stream must keep its baud rate across CPU/APB changes. */
+#if SOC_UART_SUPPORT_XTAL_CLK
+        .source_clk = UART_SCLK_XTAL,
+#elif SOC_UART_SUPPORT_REF_TICK
+        .source_clk = UART_SCLK_REF_TICK,
+#else
         .source_clk = UART_SCLK_DEFAULT,
+#endif
     };
     esp_err_t result = uart_driver_install(config->uart_port,
                                          AIR_QUALITY_UART_RX_BUFFER_SIZE,

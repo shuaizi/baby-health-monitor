@@ -16,6 +16,8 @@ typedef int uart_port_t;
 #define UART_STOP_BITS_1 1
 #define UART_HW_FLOWCTRL_DISABLE 0
 #define UART_SCLK_DEFAULT 1
+#define SOC_UART_SUPPORT_XTAL_CLK 1
+#define UART_SCLK_XTAL 2
 
 typedef struct {
     int baud_rate;

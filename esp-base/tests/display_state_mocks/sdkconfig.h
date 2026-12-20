@@ -2,6 +2,10 @@
 
 /* CONFIG_BABY_HEALTH_DISPLAY_ENABLED is set by the host test compiler. */
 #define CONFIG_IDF_TARGET "host-test"
+#define CONFIG_PM_ENABLE 1
+#define CONFIG_FREERTOS_USE_TICKLESS_IDLE 1
+#define CONFIG_XTAL_FREQ 40
+#define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 160
 
 /* Fictional credentials only; never include the project's local sdkconfig. */
 #if TEST_WIFI_CONFIGURED

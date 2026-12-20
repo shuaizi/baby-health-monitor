@@ -82,7 +82,8 @@ static esp_http_client_handle_t create_client(push_context_t *context)
         .buffer_size_tx = 2048,
         .buffer_size = 1024,
         .user_agent = "baby-health-monitor/1.0",
-        .keep_alive_enable = true,
+        // Reuse the HTTP client without sending periodic TCP keepalive probes.
+        .keep_alive_enable = false,
         .event_handler = http_event,
         .user_data = context,
     };
@@ -112,12 +113,14 @@ static void push_task(void *argument)
     unsigned failures = 0;
 
     for (;;) {
-        wifi_app_snapshot_t wifi;
-        wifi_app_get_snapshot(&wifi);
-        if (!wifi.connected) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
+        // Sleep to the next upload or retry deadline before touching Wi-Fi.
+        const int64_t remaining_us = next_attempt_us - esp_timer_get_time();
+        if (remaining_us > 0) {
+            const TickType_t ticks = pdMS_TO_TICKS((remaining_us + 999) / 1000);
+            vTaskDelay(ticks ? ticks : 1);
             continue;
         }
+        const uint32_t generation = wifi_app_wait_for_ip();
         if (!sntp_initialized) {
             esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(CONFIG_BABY_HEALTH_CLOUD_NTP_SERVER);
             config.start = false;
@@ -127,16 +130,20 @@ static void push_task(void *argument)
             }
             sntp_initialized = true;
         }
-        if (!connection_seen || connection_generation != wifi.connection_generation) {
+        if (!connection_seen || connection_generation != generation) {
+            if (context->client != NULL) {
+                esp_http_client_cleanup(context->client);
+                context->client = NULL;
+            }
             if (esp_netif_sntp_start() != ESP_OK) {
                 ESP_LOGE(TAG, "SNTP start failed; cloud push stopped");
                 break;
             }
             connection_seen = true;
-            connection_generation = wifi.connection_generation;
+            connection_generation = generation;
         }
         if (!time_synced) {
-            if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(1000)) != ESP_OK) {
+            if (esp_netif_sntp_sync_wait(pdMS_TO_TICKS(10000)) != ESP_OK) {
                 if (!waiting_for_time_logged) {
                     ESP_LOGW(TAG, "Waiting for NTP time; no cloud samples sent until synchronized");
                     waiting_for_time_logged = true;
@@ -152,20 +159,16 @@ static void push_task(void *argument)
             pending_length = 0;
             ESP_LOGW(TAG, "Pending cloud batch expired after 5 minutes; dropping it (no persistent queue)");
         }
-        if (monotonic_us < next_attempt_us) {
-            vTaskDelay(pdMS_TO_TICKS(1000));
-            continue;
-        }
         if (pending_length == 0) {
             struct timeval now;
             if (gettimeofday(&now, NULL) != 0 || now.tv_sec < MIN_UNIX_SECONDS) {
-                vTaskDelay(pdMS_TO_TICKS(1000));
+                vTaskDelay(pdMS_TO_TICKS(5000));
                 continue;
             }
             int64_t timestamp_ms = (int64_t)now.tv_sec * 1000 + now.tv_usec / 1000;
             /* Do not manufacture timestamps if NTP moves the clock backwards. */
             if (timestamp_ms <= last_timestamp_ms) {
-                vTaskDelay(pdMS_TO_TICKS(1000));
+                vTaskDelay(pdMS_TO_TICKS(5000));
                 continue;
             }
             esp_err_t result = prepare_payload(context, timestamp_ms, &pending_length);

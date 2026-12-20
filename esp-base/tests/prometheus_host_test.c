@@ -7,6 +7,14 @@
 /* Compile the real exporter, including its static request handler. No HTTP
  * server, network stack, or ESP-IDF installation is needed for these tests. */
 #include "../main/prometheus_server.c"
+#include "../main/network_monitor.h"
+#include "../main/wifi_app.h"
+
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
+#define DIAGNOSTIC_SERIES 27
+#else
+#define DIAGNOSTIC_SERIES 0
+#endif
 
 static char response[8192];
 static size_t response_length;
@@ -142,6 +150,13 @@ void network_monitor_get_snapshot(network_monitor_snapshot_t *out)
     *out = network_fixture;
 }
 
+static void assert_snapshot_calls(void)
+{
+    const int expected = DIAGNOSTIC_SERIES != 0;
+    assert(wifi_snapshot_calls == expected);
+    assert(network_snapshot_calls == expected);
+}
+
 static void reset_response(void)
 {
     memset(response, 0, sizeof(response));
@@ -213,7 +228,7 @@ static void assert_air_quality_samples(const captured_samples_t *captured, bool 
         "baby_temperature_celsius", "baby_humidity_percent",
     };
     static const double expected[] = {1234, 25, 54321, (double)27.1f, (double)30.2f};
-    assert(captured->count == 33);
+    assert(captured->count == 6 + DIAGNOSTIC_SERIES);
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         const prometheus_sample_t *sample = &captured->samples[i];
         assert(strcmp(sample->name, names[i]) == 0);
@@ -231,9 +246,8 @@ static void export_and_print(void)
     assert(response_error == 0);
     assert(terminal_chunks == 1);
     assert(largest_chunk < 384);
-    assert(wifi_snapshot_calls == 1);
-    assert(network_snapshot_calls == 1);
-    assert(response_length > 3000);
+    assert_snapshot_calls();
+    assert(response_length > (DIAGNOSTIC_SERIES ? 3000 : 0));
     assert(response[response_length - 1] == '\n');
     fputs(response, stdout);
 }
@@ -304,7 +318,7 @@ int main(int argc, char **argv)
             prometheus_server_update_reading(&legacy, false);
             captured_samples_t captured = {0};
             assert(prometheus_metrics_visit(capture_sample, &captured) == ESP_OK);
-            assert(captured.count == 31);
+            assert(captured.count == 4 + DIAGNOSTIC_SERIES);
             assert(strcmp(captured.samples[0].name, "baby_tvoc_ug_m3") == 0);
             assert(captured.samples[0].value == 1.0 && captured.samples[0].fixed_milli);
             assert(captured.samples[3].value == 0);
@@ -380,7 +394,7 @@ int main(int argc, char **argv)
     } else if (strcmp(argv[1], "send_failure") == 0) {
         assert(metrics_get_handler(&request) == ESP_OK);
         int total_chunks = chunk_calls;
-        assert(total_chunks > 20);
+        assert(total_chunks == (DIAGNOSTIC_SERIES ? 54 : 9));
         for (int i = 1; i <= total_chunks; i++) {
             reset_response();
             fail_chunk = i;

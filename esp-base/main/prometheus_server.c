@@ -9,8 +9,11 @@
 #include "freertos/semphr.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "sdkconfig.h"
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
 #include "network_monitor.h"
 #include "wifi_app.h"
+#endif
 
 static const char *TAG = "PROM_SERVER";
 static httpd_handle_t s_server;
@@ -85,10 +88,12 @@ esp_err_t prometheus_metrics_visit(prometheus_sample_visitor_t visitor, void *co
     bool air_quality_valid = s_air_quality_reading_valid;
     bool online = s_sensor_online;
     xSemaphoreGive(s_lock);
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
     wifi_app_snapshot_t wifi = {0};
     network_monitor_snapshot_t network = {0};
     wifi_app_get_snapshot(&wifi);
     network_monitor_get_snapshot(&network);
+#endif
 
     if (legacy_mode) {
         GAUGE("baby_tvoc_ug_m3", "TVOC concentration in ug/m3", NULL, true, (double)reading.tvoc / 1000.0);
@@ -103,6 +108,7 @@ esp_err_t prometheus_metrics_visit(prometheus_sample_visitor_t visitor, void *co
         GAUGE("baby_humidity_percent", "Sensor relative humidity in percent; NaN if unavailable", NULL, false, valid ? air_quality.humidity_percent : NAN);
     }
     GAUGE("baby_sensor_online", "Sensor online status (1=OK, 0=Error)", NULL, false, online ? 1 : 0);
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
     GAUGE("baby_wifi_associated", "Wi-Fi station associated with an access point", NULL, false, wifi.associated ? 1 : 0);
     GAUGE("baby_wifi_connected", "Wi-Fi station has an IPv4 address", NULL, false, wifi.connected ? 1 : 0);
     GAUGE("baby_wifi_rssi_dbm", "Access point signal strength in dBm; NaN if unknown", NULL, false, wifi.rssi_valid ? wifi.rssi_dbm : NAN);
@@ -121,6 +127,7 @@ esp_err_t prometheus_metrics_visit(prometheus_sample_visitor_t visitor, void *co
     PROBE_COUNTER("baby_network_probe_attempts_total", "ICMP probe attempts since boot", attempts_total);
     PROBE_COUNTER("baby_network_probe_replies_total", "ICMP probe replies since boot", replies_total);
     PROBE_COUNTER("baby_network_probe_errors_total", "Probe setup or local execution errors since boot", errors_total);
+#endif
     return ESP_OK;
 }
 

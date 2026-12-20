@@ -4,7 +4,12 @@
 # default:
 CONFIG_IDF_TARGET="esp32s3"
 
+# Enable frequency scaling and automatic light sleep between UART frames.
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+
 # Public project defaults only. Set real Wi-Fi credentials using menuconfig.
+CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=n
 CONFIG_BABY_HEALTH_SENSOR_FIVE_IN_ONE=y
 CONFIG_BABY_HEALTH_DISPLAY_ENABLED=y
 CONFIG_BABY_HEALTH_WIFI_SSID=""

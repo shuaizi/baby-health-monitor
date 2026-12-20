@@ -76,7 +76,7 @@ local environment and restarting/reloading the collector as appropriate. A
 production always-on deployment should manage credentials and service startup
 on its chosen host; this template does not install a background service.
 
-Alloy scrapes once every **15 seconds** with a **5-second** timeout and retains
+Alloy scrapes once every **60 seconds** with a **5-second** timeout and retains
 only `baby_*` plus the scrape-generated `up` metric. It does not collect the
 Mac's system metrics, logs, or traces. Labels are fixed to
 `job="baby-health-monitor", instance="esp32s3-01"`; use distinct instance
@@ -127,7 +127,8 @@ current during Prometheus's lookback period after a mode change.
 All five new measurements are `NaN` before the first valid reading or while
 the new sensor is offline, and sensor charts are additionally gated on online
 status. The same snapshot supplies `/metrics` and direct push: five-in-one
-mode exports 24 metric families / 33 series, legacy mode 22 / 31.
+mode exports 6 sensor series, legacy mode 4. Optional network diagnostics
+add 27 series in either mode.
 
 No health-related thresholds or alerts are configured. Concentration units
 follow the firmware protocol, with only the documented mg/m³-to-µg/m³
@@ -151,7 +152,7 @@ shows `Sampling OK` or `Sampling error` only for status samples **less than
 120 seconds old**; at 120 seconds, or without a sample, it shows
 `No recent telemetry`. This is a telemetry freshness rule, not an air-quality
 or medical threshold. Change the freshness window if the reporting interval
-is increased beyond the default 15 seconds. The 30-second dashboard refresh
+is increased beyond the default 60 seconds. The 30-second dashboard refresh
 only re-runs queries; it does not trigger a new device upload.
 
 **Latest sample age** uses an instant query and can show `No recent telemetry`
@@ -166,9 +167,10 @@ Only Alloy creates `up` (scrape success); a sleeping/disconnected collector also
 cannot report real-time status. The dashboard shows sample age, not a fabricated
 live/offline value.
 
-These network panels require firmware with Wi-Fi/network monitoring support.
-On a board still running earlier firmware, sensor panels can work while
-Wi-Fi/RTT/loss panels have no data. Confirm the live `/metrics` output before
+Network diagnostics are disabled by default to save power. RSSI, RTT,
+packet loss and reconnect panels receive no new samples unless the firmware
+is built with `CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=y`. Historical data
+can still appear for older time ranges. Confirm the live `/metrics` output before
 diagnosing those panels. Empty/NaN RTT is expected before a
 probe, after failure, or when its result expires; zero sent packets does not
 mean zero packet loss. Wi-Fi counters reset on board restart.

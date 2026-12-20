@@ -17,5 +17,5 @@ extern const char *test_cloud_ntp_server;
 #define CONFIG_BABY_HEALTH_CLOUD_INSTANCE test_cloud_instance
 #define CONFIG_BABY_HEALTH_CLOUD_NTP_SERVER test_cloud_ntp_server
 #define CONFIG_BABY_HEALTH_CLOUD_TIMEOUT_MS 5000
-#define CONFIG_BABY_HEALTH_CLOUD_INTERVAL_SECONDS 15
+#define CONFIG_BABY_HEALTH_CLOUD_INTERVAL_SECONDS 60
 #endif

@@ -1,8 +1,10 @@
 #include "wifi_app.h"
+#include "sdkconfig.h"
 
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/event_groups.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -13,9 +15,13 @@
 static const char *TAG = "WIFI_APP";
 
 static portMUX_TYPE s_state_lock = portMUX_INITIALIZER_UNLOCKED;
+static EventGroupHandle_t s_connection_events;
+#define IPV4_READY (1U << 0)
 static wifi_app_snapshot_t s_state;
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
 static bool s_ever_connected;
 static int64_t s_connected_since_us;
+#endif
 static uint32_t s_ipv4;
 static char s_ip_str[16] = "0.0.0.0";
 static int s_retry_num = 0;
@@ -55,18 +61,21 @@ static void event_handler(void* arg, esp_event_base_t event_base,
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t* event = event_data;
         const uint8_t reason = event != NULL ? event->reason : 0;
+        xEventGroupClearBits(s_connection_events, IPV4_READY);
         portENTER_CRITICAL(&s_state_lock);
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
         if (s_state.associated) {
             ++s_state.disconnects_total;
         } else {
             ++s_state.connection_failures_total;
         }
+        s_state.last_disconnect_reason = reason;
+        s_connected_since_us = 0;
+#endif
         s_state.associated = false;
         s_state.connected = false;
         s_state.gateway_ipv4 = 0;
-        s_state.last_disconnect_reason = reason;
         ++s_state.connection_generation;
-        s_connected_since_us = 0;
         s_ipv4 = 0;
         memcpy(s_ip_str, "0.0.0.0", sizeof("0.0.0.0"));
         portEXIT_CRITICAL(&s_state_lock);
@@ -85,16 +94,21 @@ static void event_handler(void* arg, esp_event_base_t event_base,
         if (event == NULL) {
             return;
         }
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
         const int64_t now_us = esp_timer_get_time();
+#endif
         char ip_str[sizeof(s_ip_str)] = {0};
         snprintf(ip_str, sizeof(ip_str), IPSTR, IP2STR(&event->ip_info.ip));
         portENTER_CRITICAL(&s_state_lock);
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
         if (!s_state.connected) {
             if (s_ever_connected) {
                 ++s_state.reconnects_total;
             }
             s_connected_since_us = now_us;
+            s_ever_connected = true;
         }
+#endif
         if (!s_state.connected || s_ipv4 != event->ip_info.ip.addr ||
             s_state.gateway_ipv4 != event->ip_info.gw.addr) {
             ++s_state.connection_generation;
@@ -103,17 +117,20 @@ static void event_handler(void* arg, esp_event_base_t event_base,
         s_state.connected = true;
         s_state.gateway_ipv4 = event->ip_info.gw.addr;
         s_ipv4 = event->ip_info.ip.addr;
-        s_ever_connected = true;
         memcpy(s_ip_str, ip_str, sizeof(s_ip_str));
         portEXIT_CRITICAL(&s_state_lock);
+        xEventGroupSetBits(s_connection_events, IPV4_READY);
         s_retry_num = 0;
         ESP_LOGI(TAG, "Wi-Fi Connected! Got IP: %s", ip_str);
     } else if (event_base == IP_EVENT && event_id == IP_EVENT_STA_LOST_IP) {
+        xEventGroupClearBits(s_connection_events, IPV4_READY);
         portENTER_CRITICAL(&s_state_lock);
         s_state.connected = false;
         s_state.gateway_ipv4 = 0;
         ++s_state.connection_generation;
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
         s_connected_since_us = 0;
+#endif
         s_ipv4 = 0;
         memcpy(s_ip_str, "0.0.0.0", sizeof("0.0.0.0"));
         portEXIT_CRITICAL(&s_state_lock);
@@ -134,6 +151,8 @@ esp_err_t wifi_app_init_sta(const char *ssid, const char *password)
         return ret;
     }
 
+    s_connection_events = xEventGroupCreate();
+    if (s_connection_events == NULL) return ESP_ERR_NO_MEM;
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
@@ -178,6 +197,11 @@ esp_err_t wifi_app_init_sta(const char *ssid, const char *password)
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 
+    ret = esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Cannot enable Wi-Fi modem sleep: %s", esp_err_to_name(ret));
+    }
+
     ESP_LOGI(TAG, "Wi-Fi initialization STA finished for SSID: %s", ssid ? ssid : "");
     return ESP_OK;
 }
@@ -188,6 +212,19 @@ bool wifi_app_is_connected(void)
     const bool connected = s_state.connected;
     portEXIT_CRITICAL(&s_state_lock);
     return connected;
+}
+
+uint32_t wifi_app_wait_for_ip(void)
+{
+    for (;;) {
+        xEventGroupWaitBits(s_connection_events, IPV4_READY, pdFALSE, pdTRUE, portMAX_DELAY);
+        // The address may have been lost before this task was scheduled.
+        portENTER_CRITICAL(&s_state_lock);
+        const bool connected = s_state.connected;
+        const uint32_t generation = s_state.connection_generation;
+        portEXIT_CRITICAL(&s_state_lock);
+        if (connected) return generation;
+    }
 }
 
 void wifi_app_get_ip_string(char *buf, size_t max_len)
@@ -207,6 +244,7 @@ void wifi_app_get_snapshot(wifi_app_snapshot_t *out)
         return;
     }
 
+#if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
     portENTER_CRITICAL(&s_state_lock);
     const bool associated = s_state.associated;
     const uint32_t generation = s_state.connection_generation;
@@ -226,4 +264,9 @@ void wifi_app_get_snapshot(wifi_app_snapshot_t *out)
     portEXIT_CRITICAL(&s_state_lock);
     out->connected_seconds = out->connected && now_us >= connected_since_us
         ? (double)(now_us - connected_since_us) / 1000000.0 : 0.0;
+#else
+    portENTER_CRITICAL(&s_state_lock);
+    *out = s_state;
+    portEXIT_CRITICAL(&s_state_lock);
+#endif
 }

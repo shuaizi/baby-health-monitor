@@ -13,6 +13,13 @@ static esp_err_t ap_info_result = ESP_OK;
 static unsigned ap_info_calls;
 static unsigned connect_calls;
 static unsigned registered_events;
+static unsigned power_save_calls;
+static esp_err_t power_save_result = ESP_OK;
+static bool event_allocation_failure;
+static unsigned timer_calls;
+static bool wifi_started;
+static EventBits_t event_bits;
+static unsigned waits_for_ip;
 static void (*during_ap_info)(void);
 
 void mock_enter_critical(portMUX_TYPE *lock)
@@ -39,6 +46,7 @@ void mock_log(const char *tag, const char *format, ...)
 int64_t esp_timer_get_time(void)
 {
     assert(!critical_active);
+    ++timer_calls;
     return now_us;
 }
 
@@ -77,7 +85,13 @@ esp_err_t esp_wifi_set_config(int interface, const wifi_config_t *config)
     assert(strcmp((const char *)config->sta.password, "test-password") == 0);
     return ESP_OK;
 }
-esp_err_t esp_wifi_start(void) { assert(!critical_active); return ESP_OK; }
+esp_err_t esp_wifi_start(void) { assert(!critical_active); wifi_started = true; return ESP_OK; }
+esp_err_t esp_wifi_set_ps(int mode)
+{
+    assert(!critical_active && wifi_started && mode == WIFI_PS_MIN_MODEM);
+    ++power_save_calls;
+    return power_save_result;
+}
 esp_err_t esp_event_handler_instance_register(esp_event_base_t base, int32_t id,
     esp_event_handler_t handler, void *arg, esp_event_handler_instance_t *instance)
 {
@@ -109,6 +123,35 @@ static void get_ip(uint8_t host, uint8_t gateway)
     memcpy(&event.ip_info.ip.addr, ip_bytes, sizeof(ip_bytes));
     memcpy(&event.ip_info.gw.addr, gw_bytes, sizeof(gw_bytes));
     event_handler(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, &event);
+}
+
+EventGroupHandle_t xEventGroupCreate(void) { return event_allocation_failure ? NULL : &event_bits; }
+
+EventBits_t xEventGroupSetBits(EventGroupHandle_t group, EventBits_t bits)
+{
+    assert(!critical_active && group == &event_bits);
+    return *group |= bits;
+}
+
+EventBits_t xEventGroupClearBits(EventGroupHandle_t group, EventBits_t bits)
+{
+    assert(!critical_active && group == &event_bits);
+    const EventBits_t old = *group;
+    *group &= ~bits;
+    return old;
+}
+
+EventBits_t xEventGroupWaitBits(EventGroupHandle_t group, EventBits_t bits,
+    int clear_on_exit, int wait_for_all, uint32_t timeout)
+{
+    assert(!critical_active && group == &event_bits && bits == IPV4_READY);
+    assert(!clear_on_exit && wait_for_all && timeout == portMAX_DELAY);
+    if (!(*group & bits)) {
+        ++waits_for_ip;
+        associate();
+        get_ip(2, 1);
+    }
+    return *group;
 }
 
 static wifi_app_snapshot_t snapshot(void)
@@ -260,8 +303,6 @@ static void test_rssi_unavailable(void)
 
 static void test_retry_limit(void)
 {
-    assert(wifi_app_init_sta("test-network", "test-password") == ESP_OK);
-    assert(registered_events == 2);
     event_handler(NULL, WIFI_EVENT, WIFI_EVENT_STA_START, NULL);
     for (unsigned index = 0; index < 15; ++index) {
         disconnect(WIFI_REASON_NO_AP_FOUND);
@@ -277,9 +318,47 @@ static void test_retry_limit(void)
     assert(state.disconnects_total == 1 && state.connection_failures_total == 15);
 }
 
+static void test_wait_for_ip(void)
+{
+    const uint32_t first = wifi_app_wait_for_ip();
+    assert(wifi_app_wait_for_ip() == first && waits_for_ip == 1);
+    event_handler(NULL, IP_EVENT, IP_EVENT_STA_LOST_IP, NULL);
+    const uint32_t second = wifi_app_wait_for_ip();
+    assert(second != first && waits_for_ip == 2);
+    disconnect(WIFI_REASON_AUTH_LEAVE);
+    assert(wifi_app_wait_for_ip() != second && waits_for_ip == 3);
+    assert(ap_info_calls == 0);
+}
+
+static void test_monitor_off(void)
+{
+    assert_initial();
+    test_wait_for_ip();
+    disconnect(WIFI_REASON_AUTH_LEAVE);
+    disconnect(WIFI_REASON_NO_AP_FOUND);
+    associate();
+    get_ip(3, 1);
+    now_us = 5000000;
+    wifi_app_snapshot_t state = snapshot();
+    assert(state.connected && state.associated && state.connection_generation != 0);
+    assert(!state.rssi_valid && state.rssi_dbm == 0 && ap_info_calls == 0);
+    assert(state.disconnects_total == 0 && state.connection_failures_total == 0);
+    assert(state.reconnects_total == 0 && state.last_disconnect_reason == 0);
+    assert(state.connected_seconds == 0.0 && timer_calls == 0);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    if (strcmp(argv[1], "event_allocation_failure") == 0) {
+        event_allocation_failure = true;
+        assert(wifi_app_init_sta("test-network", "test-password") == ESP_ERR_NO_MEM);
+        assert(!wifi_started && registered_events == 0);
+        return 0;
+    }
+    if (strcmp(argv[1], "power_save_failure") == 0) power_save_result = ESP_FAIL;
+    assert(wifi_app_init_sta("test-network", "test-password") == ESP_OK);
+    assert(registered_events == 2 && power_save_calls == 1);
     if (strcmp(argv[1], "lifecycle") == 0) test_lifecycle();
     else if (strcmp(argv[1], "lost_ip") == 0) test_lost_ip();
     else if (strcmp(argv[1], "changed_addresses") == 0) test_changed_addresses();
@@ -287,6 +366,9 @@ int main(int argc, char **argv)
     else if (strcmp(argv[1], "stale_rssi_reconnect") == 0) test_stale_rssi(true);
     else if (strcmp(argv[1], "rssi_unavailable") == 0) test_rssi_unavailable();
     else if (strcmp(argv[1], "retry_limit") == 0) test_retry_limit();
+    else if (strcmp(argv[1], "wait_for_ip") == 0) test_wait_for_ip();
+    else if (strcmp(argv[1], "power_save_failure") == 0) test_wait_for_ip();
+    else if (strcmp(argv[1], "monitor_off") == 0) test_monitor_off();
     else abort();
     assert(!critical_active);
     return 0;
