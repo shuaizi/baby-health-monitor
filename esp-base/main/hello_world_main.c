@@ -28,12 +28,16 @@ typedef air_quality_sensor_reading_t sensor_reading_t;
 #define SENSOR_NAME "Five-in-one"
 #define SENSOR_READY "5-IN-1 READY"
 #endif
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+#include "ble_reporter.h"
+#else
 #include "wifi_app.h"
 #include "prometheus_server.h"
 #if CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED
 #include "network_monitor.h"
 #endif
 #include "prometheus_push.h"
+#endif
 
 
 #define LED_GPIO GPIO_NUM_48
@@ -238,15 +242,30 @@ static esp_err_t read_sensor(sensor_reading_t *reading, uint32_t timeout_ms)
 
 static void update_sensor_reading(const sensor_reading_t *reading, bool online)
 {
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+#if CONFIG_BABY_HEALTH_SENSOR_TVOC301
+    ble_reporter_update_tvoc301(reading, online);
+#else
+    ble_reporter_update_air_quality(reading, online);
+#endif
+#else
 #if CONFIG_BABY_HEALTH_SENSOR_TVOC301
     prometheus_server_update_reading(reading, online);
 #else
     prometheus_server_update_air_quality_reading(reading, online);
 #endif
+#endif
 }
 
 static void init_network(void)
 {
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+    printf("Starting BLE GATT reporter...\n");
+    esp_err_t result = ble_reporter_start();
+    if (result != ESP_OK) {
+        printf("BLE reporter initialization failed: %s; sensor and display continue.\n", esp_err_to_name(result));
+    }
+#else
     if (CONFIG_BABY_HEALTH_WIFI_SSID[0] == '\0') {
         printf("Wi-Fi is not configured; skipping Wi-Fi and HTTP metrics server. Configure Baby Health Monitor in menuconfig.\n");
         return;
@@ -275,6 +294,7 @@ static void init_network(void)
     if (result != ESP_OK) {
         printf("Cloud metrics push initialization failed: %s; sensor and local metrics continue.\n", esp_err_to_name(result));
     }
+#endif
 }
 
 void app_main(void)
@@ -308,10 +328,13 @@ void app_main(void)
 
     init_led();
     display_state_t display = init_display();
-    esp_err_t result = prometheus_metrics_init();
+    esp_err_t result;
+#if !CONFIG_BABY_HEALTH_TRANSPORT_BLE
+    result = prometheus_metrics_init();
     if (result != ESP_OK) {
         printf("Metrics storage initialization failed: %s\n", esp_err_to_name(result));
     }
+#endif
     update_sensor_reading(NULL, false);
     printf("Starting %s sensor on UART1: RX GPIO18, TX GPIO17, 9600 8N1.\n", SENSOR_NAME);
     result = init_sensor();

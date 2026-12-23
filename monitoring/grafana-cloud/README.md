@@ -3,10 +3,11 @@
 These files prepare ESP32-S3 metrics for Grafana Cloud. They do not install
 software, start a collector, create cloud resources/tokens, or upload data.
 
-The firmware now also supports **direct push**, without a local collector;
-see [firmware configuration](../../esp-base/README.md#direct-push-to-grafana-cloud).
-The dashboard below supports both paths. Choose one writer per `job`/`instance`;
-do not enable both firmware push and Alloy with the same labels.
+The [BLE Python bridge](../ble-bridge/README.md) can push directly every 60
+seconds with SQLite-backed replay, reading the three Grafana settings from
+this directory's local `.env`. It needs neither Alloy nor an ESP32 IP address.
+The Wi-Fi firmware also supports [direct push](../../esp-base/README.md#direct-push-to-grafana-cloud).
+Choose only one writer per `job`/`instance`: Python, firmware or Alloy.
 
 The optional Alloy data path is:
 
@@ -143,8 +144,11 @@ Verify ingestion in Explore using:
 ```promql
 baby_sensor_online{job="baby-health-monitor",instance="esp32s3-01"}
 
-# Seconds since the latest sample. Works for both direct push and Alloy.
+# Seconds since the latest push or scrape (not necessarily a BLE packet).
 time() - timestamp(baby_sensor_online{job="baby-health-monitor",instance="esp32s3-01"})
+
+# BLE only: age at scrape time plus time elapsed since that scrape.
+baby_ble_sample_age_seconds{job="baby-health-monitor",instance="esp32s3-01"} + (time() - timestamp(baby_ble_sample_age_seconds{job="baby-health-monitor",instance="esp32s3-01"}))
 ```
 
 `baby_sensor_online=1` means the sensor was readable at that sample's time;
@@ -155,6 +159,11 @@ shows `Sampling OK` or `Sampling error` only for status samples **less than
 or medical threshold. Change the freshness window if the reporting interval
 is increased beyond the default 60 seconds. The 30-second dashboard refresh
 only re-runs queries; it does not trigger a new device upload.
+
+For BLE, both status panels add the bridge's packet age to elapsed time since
+the scrape. The BLE age must have the same timestamp as the status; this
+prevents a previous BLE session from affecting direct uploads after switching
+back to Wi-Fi. Before any BLE packet, the age is unavailable, not zero.
 
 **Latest sample age** uses an instant query and can show `No recent telemetry`
 once no sample remains within the backend's lookback window; missing values

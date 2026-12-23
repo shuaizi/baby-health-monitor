@@ -13,6 +13,10 @@ static struct ssd1306_device mock_device;
 static esp_err_t init_result = ESP_OK;
 static esp_err_t show_result = ESP_OK;
 static esp_err_t deinit_result = ESP_OK;
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+static esp_err_t ble_result = ESP_OK;
+static unsigned ble_calls;
+#else
 static esp_err_t wifi_result = ESP_OK;
 static esp_err_t http_result = ESP_OK;
 static esp_err_t monitor_result = ESP_OK;
@@ -20,6 +24,7 @@ static unsigned wifi_calls;
 static unsigned http_calls;
 static unsigned monitor_calls;
 static unsigned push_calls;
+#endif
 static unsigned sensor_init_calls;
 static unsigned sensor_read_calls;
 static unsigned sensor_update_calls;
@@ -48,7 +53,11 @@ static const sensor_reading_t sample = { .tvoc = 1234, .ch2o = 5678, .co2 = 4200
 typedef tvoc301_config_t sensor_config_t;
 #define selected_init tvoc301_init
 #define selected_read tvoc301_read
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+#define selected_update ble_reporter_update_tvoc301
+#else
 #define selected_update prometheus_server_update_reading
+#endif
 #else
 static const sensor_reading_t sample = {
     .voc_ug_m3 = 6, .hcho_ug_m3 = 0, .eco2_ppm = 362,
@@ -57,7 +66,11 @@ static const sensor_reading_t sample = {
 typedef air_quality_sensor_config_t sensor_config_t;
 #define selected_init air_quality_sensor_init
 #define selected_read air_quality_sensor_read
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+#define selected_update ble_reporter_update_air_quality
+#else
 #define selected_update prometheus_server_update_air_quality_reading
+#endif
 #endif
 
 esp_err_t ssd1306_init(ssd1306_device_t **device, const ssd1306_config_t *config)
@@ -183,7 +196,9 @@ void selected_update(const sensor_reading_t *reading, bool online)
     last_sensor_update = reading;
     sensor_online = online;
 }
+#if !CONFIG_BABY_HEALTH_TRANSPORT_BLE
 esp_err_t prometheus_metrics_init(void) { return ESP_OK; }
+#endif
 
 static void test_sensor_selection(void)
 {
@@ -212,6 +227,20 @@ static void test_sensor_selection(void)
     assert(init_sensor() == ESP_FAIL);
 }
 
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+esp_err_t ble_reporter_start(void)
+{
+    ++ble_calls;
+    return ble_result;
+}
+
+static void test_ble_transport(esp_err_t error)
+{
+    ble_result = error;
+    init_network();
+    assert(ble_calls == 1);
+}
+#else
 esp_err_t wifi_app_init_sta(const char *ssid, const char *password)
 {
     assert(TEST_WIFI_CONFIGURED);
@@ -268,6 +297,7 @@ static void test_network_configured(esp_err_t wifi_error, esp_err_t http_error)
     assert(monitor_calls == (wifi_error == ESP_OK && CONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED));
     assert(push_calls == (wifi_error == ESP_OK ? 1U : 0U));
 }
+#endif
 
 static void assert_no_more_output(display_state_t *display)
 {
@@ -402,6 +432,12 @@ int main(int argc, char **argv)
         assert(sensor_idle_ticks(100, 0) == 0);
         assert(sensor_idle_ticks(0, 0) == 0);
 #endif
+#if CONFIG_BABY_HEALTH_TRANSPORT_BLE
+    } else if (strcmp(scenario, "ble_normal") == 0) {
+        test_ble_transport(ESP_OK);
+    } else if (strcmp(scenario, "ble_error") == 0) {
+        test_ble_transport(ESP_FAIL);
+#else
     } else if (strcmp(scenario, "network_unconfigured") == 0) {
         test_network_unconfigured();
     } else if (strcmp(scenario, "network_normal") == 0) {
@@ -413,6 +449,7 @@ int main(int argc, char **argv)
     } else if (strcmp(scenario, "network_monitor_error") == 0) {
         monitor_result = ESP_FAIL;
         test_network_configured(ESP_OK, ESP_OK);
+#endif
     } else if (strcmp(scenario, "disabled") == 0) {
         test_config_disabled();
     } else {

@@ -11,6 +11,10 @@
 #define CONFIG_BABY_HEALTH_TEMPERATURE_OFFSET_CENTI_C 0
 #endif
 
+#ifndef CONFIG_BABY_HEALTH_TRANSPORT_BLE
+#define CONFIG_BABY_HEALTH_TRANSPORT_BLE 0
+#endif
+
 /* Fictional credentials only; never include the project's local sdkconfig. */
 #if TEST_WIFI_CONFIGURED
 #define CONFIG_BABY_HEALTH_WIFI_SSID "test-network"

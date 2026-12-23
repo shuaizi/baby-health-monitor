@@ -1,0 +1,26 @@
+# Scrape the laptop BLE bridge (http://127.0.0.1:9464/metrics) from Docker and
+# remote_write baby_* metrics to Grafana Cloud using monitoring/grafana-cloud/.env.
+#
+# Note: Start bridge.py with `--host 0.0.0.0` (or keep Docker Desktop on macOS
+# where host.docker.internal reaches the host) when scraping from a container.
+# Wait: binding 127.0.0.1 on macOS is NOT reachable via host.docker.internal in
+# some Docker runtimes unless bridge.py binds 0.0.0.0 or Alloy runs natively via
+# Homebrew (`brew install grafana/grafana/alloy`). See README.md for both options.
+services:
+  alloy:
+    image: grafana/alloy:v1.5.1
+    container_name: baby-health-ble-alloy
+    restart: unless-stopped
+    env_file:
+      - ../grafana-cloud/.env
+    environment:
+      ESP32_METRICS_ADDRESS: ${BLE_BRIDGE_SCRAPE_ADDRESS:-host.docker.internal:9464}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ../grafana-cloud/config.alloy:/etc/alloy/config.alloy:ro
+      - ../grafana-cloud/data:/var/lib/alloy/data
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data

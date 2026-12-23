@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/transport.cmake")
+if(NOT SDKCONFIG_DEFAULTS STREQUAL "sdkconfig.defaults;sdkconfig.${EXPECTED}.defaults")
+    message(FATAL_ERROR "Unexpected defaults: ${SDKCONFIG_DEFAULTS}")
+endif()

@@ -4,27 +4,64 @@
 # Baby Health Monitor
 
 ESP32-S3 firmware that reads a five-in-one air-quality sensor over UART by
-default, optionally displays readings on an SSD1306 OLED, and exposes
-Prometheus metrics at `/metrics` over Wi-Fi. The previous TVOC301 driver remains
-available as an explicit, mutually exclusive build option. Optional direct
-HTTPS remote_write sends the same metrics to Grafana Cloud without an always-on
-local collector. The project targets ESP-IDF 6.0.2.
+default, optionally displays readings on an SSD1306 OLED, and reports
+measurements over **Bluetooth Low Energy (NimBLE GATT)** by default to a nearby
+laptop running [`../monitoring/ble-bridge/bridge.py`](../monitoring/ble-bridge/README.md)
+(live terminal output, local web dashboard, and Prometheus `/metrics` for
+Grafana Alloy / Grafana Cloud). Wi-Fi HTTP `/metrics` and direct HTTPS
+`remote_write` to Grafana Cloud remain available as a `menuconfig` transport
+choice (`BABY_HEALTH_TRANSPORT_WIFI`), and the legacy TVOC301 UART driver
+remains available as a sensor choice. The project targets ESP-IDF 6.0.2.
 
 (See the README.md file in the upper level 'examples' directory for more information about examples.)
 
 ## How to use example
 
-Follow detailed instructions provided specifically for this example.
+Run the commands from `esp-base` with ESP-IDF activated. A plain `idf.py build`
+keeps an existing `sdkconfig` (including pre-BLE Wi-Fi configurations) and
+defaults to BLE only on a fresh checkout. To use both transports, use the
+separate build/config pairs below. Do not change transport in a config holding
+credentials: Kconfig removes hidden values. A conflicting transport profile is
+rejected before ESP-IDF rewrites the config. Back up local settings before upgrading.
+Keep the same `-B` and `-D SDKCONFIG` options for menuconfig, build and flash.
 
-### Local Wi-Fi configuration
+### Bluetooth LE reporting to a laptop (default)
 
-From `esp-base`, activate ESP-IDF and run:
+By default (`CONFIG_BABY_HEALTH_TRANSPORT_BLE=y`), the board advertises a
+read-only NimBLE GATT service (`8f9a1c20-5b7e-4d3a-9e61-2c4b7a1d0e01`) as
+`BabyHealth-XXXX` and sends 18-byte notifications every 5 seconds (configurable
+in **Baby Health Monitor**). The BLE image does not embed Wi-Fi or Grafana
+credentials. Flashing it does not erase data saved by a previous firmware in NVS.
+
+To try BLE without touching the original Wi-Fi configuration:
 
 ```sh
-idf.py menuconfig
-idf.py build
+idf.py -B build-ble -D SDKCONFIG=sdkconfig.ble -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.ble.defaults' build
+idf.py -B build-ble -D SDKCONFIG=sdkconfig.ble -p YOUR_SERIAL_PORT flash monitor
+```
+
+On ESP32-S3, the BLE profile uses the main crystal for modem sleep. If reusing
+an old BLE config, check that `CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y`
+in addition to PM and tickless idle. Enable it in `menuconfig` if needed;
+otherwise the controller holds a lock that blocks automatic light sleep.
+Set the sensor type and temperature offset separately for each config.
+
+On your macOS/Linux laptop, run [`../monitoring/ble-bridge/bridge.py`](../monitoring/ble-bridge/README.md)
+to view live terminal output, open the local web dashboard at
+`http://127.0.0.1:9464/`, and optionally add `--cloud-push` to batch BLE
+measurements every 60 seconds with SQLite-backed replay. Grafana Alloy can
+still scrape `/metrics` instead. Use only one writer per job/instance.
+
+### Local Wi-Fi configuration (optional alternative transport)
+
+If you already have the original Wi-Fi `sdkconfig`, keep using `idf.py build`
+with the original `build/` directory. For a **new**, isolated Wi-Fi profile:
+
+```sh
+idf.py -B build-wifi -D SDKCONFIG=sdkconfig.wifi -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.wifi.defaults' menuconfig
+idf.py -B build-wifi -D SDKCONFIG=sdkconfig.wifi build
 # When ready to program the board:
-idf.py -p YOUR_SERIAL_PORT flash
+idf.py -B build-wifi -D SDKCONFIG=sdkconfig.wifi -p YOUR_SERIAL_PORT flash
 ```
 
 In **Baby Health Monitor**, set **Wi-Fi SSID (2.4 GHz)** and **Wi-Fi password**.
@@ -33,10 +70,9 @@ The SSID and password are read through `CONFIG_BABY_HEALTH_WIFI_SSID` and
 An empty SSID skips Wi-Fi and the HTTP server, but sensor and display processing
 continue. An empty password is supported for an open network.
 
-The repository tracks only `sdkconfig.defaults`, which keeps public settings
-and empty Wi-Fi defaults. The generated local `sdkconfig`, its `sdkconfig.old`
-backup, and `build/` are ignored. Keep your existing local `sdkconfig` when
-updating the project so your network settings are preserved.
+Only public defaults belong in source control. Local `sdkconfig`,
+`sdkconfig.ble`, `sdkconfig.wifi`, their `.old` backups and all three
+build directories above are Git-ignored.
 
 **Credential safety:** `sdkconfig` and firmware binaries still contain the
 credentials in plaintext; ignoring files prevents Git disclosure, not device
@@ -307,7 +343,7 @@ For a **new** configuration only, the optional public profile
 `sdkconfig.cloud.defaults` enables push and the larger app partition:
 
 ```sh
-idf.py -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.cloud.defaults' menuconfig
+idf.py -B build-wifi -D SDKCONFIG=sdkconfig.wifi -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.cloud.defaults' menuconfig
 ```
 
 Existing `sdkconfig` settings take precedence over defaults; use the two

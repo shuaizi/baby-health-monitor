@@ -26,7 +26,28 @@ class DisplayStateTests(unittest.TestCase):
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="display-state-tests-")
         cls.addClassCleanup(cls.temp_dir.cleanup)
         cls.binaries = {}
+        cls.ble_binaries = {}
         for legacy in (0, 1):
+            for enabled in (0, 1):
+                ble_binary = Path(cls.temp_dir.name) / f"display_state_ble_{legacy}_{enabled}"
+                ble_command = compiler + [
+                    "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    "-DCONFIG_BABY_HEALTH_TRANSPORT_BLE=1",
+                    f"-DCONFIG_BABY_HEALTH_DISPLAY_ENABLED={enabled}",
+                    "-DTEST_WIFI_CONFIGURED=0",
+                    "-DCONFIG_BABY_HEALTH_NETWORK_MONITOR_ENABLED=0",
+                    f"-DCONFIG_BABY_HEALTH_SENSOR_TVOC301={legacy}",
+                    "-I", str(TEST_DIR / "display_state_mocks"),
+                    str(TEST_DIR / "display_state_host_test.c"),
+                    str(TEST_DIR.parent / "main" / "climate_compensation.c"),
+                    "-o", str(ble_binary),
+                ]
+                result = subprocess.run(ble_command, capture_output=True, text=True, timeout=30)
+                if result.returncode:
+                    raise RuntimeError(
+                        f"BLE host harness compilation failed for display={enabled}, legacy={legacy}"
+                    )
+                cls.ble_binaries[legacy, enabled] = ble_binary
             for enabled, wifi_configured, monitor in product((0, 1), repeat=3):
                 binary = Path(cls.temp_dir.name) / f"display_state_{legacy}_{enabled}_{wifi_configured}_{monitor}"
                 command = compiler + [
@@ -127,6 +148,16 @@ class DisplayStateTests(unittest.TestCase):
         for enabled in (0, 1):
             with self.subTest(display_enabled=enabled):
                 self.run_scenario("network_monitor_error", enabled, monitor=1)
+
+    def test_ble_transport_omits_wifi_and_routes_updates_to_ble_reporter(self):
+        for legacy, enabled in product((0, 1), (0, 1)):
+            for scenario in ("sensor_selection", "ble_normal", "ble_error"):
+                with self.subTest(legacy_sensor=legacy, display_enabled=enabled, scenario=scenario):
+                    result = subprocess.run(
+                        [str(self.ble_binaries[legacy, enabled]), scenario],
+                        capture_output=True, text=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

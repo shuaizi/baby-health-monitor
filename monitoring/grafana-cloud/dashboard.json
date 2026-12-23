@@ -27,12 +27,12 @@
       "id": 1,
       "type": "stat",
       "title": "Latest sample age",
-      "description": "Seconds since the latest sensor-status sample. Works with direct push and Alloy. High age or no recent data means telemetry is unavailable, not a healthy board. Direct push cannot report its own outage.",
+      "description": "Seconds since the latest status sample. For BLE, add the packet age reported at the same scrape. Direct push and Wi-Fi use the status timestamp alone.",
       "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
       "gridPos": {"h": 5, "w": 8, "x": 0, "y": 0},
       "fieldConfig": {"defaults": {"unit": "s", "decimals": 0, "noValue": "No recent telemetry", "mappings": []}, "overrides": []},
       "options": {"colorMode": "none", "graphMode": "none", "textMode": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
-      "targets": [{"refId": "A", "expr": "time() - timestamp(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"})", "legendFormat": "Sample age", "instant": true, "range": false}]
+      "targets": [{"refId": "A", "expr": "(time() - (((timestamp(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}) == on(job,instance) timestamp(baby_ble_sample_age_seconds{job=\"baby-health-monitor\",instance=\"esp32s3-01\"})) - on(job,instance) baby_ble_sample_age_seconds{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}) or on(job,instance) timestamp(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}))) >= 0", "legendFormat": "Sample age", "instant": true, "range": false}]
     },
     {
       "id": 2,
@@ -43,7 +43,7 @@
       "gridPos": {"h": 5, "w": 8, "x": 8, "y": 0},
       "fieldConfig": {"defaults": {"unit": "none", "noValue": "No recent telemetry", "mappings": [{"type": "value", "options": {"0": {"text": "Sampling error"}, "1": {"text": "Sampling OK"}}}]}, "overrides": []},
       "options": {"colorMode": "none", "graphMode": "none", "textMode": "auto", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
-      "targets": [{"refId": "A", "expr": "baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} and on(job,instance) (time() - timestamp(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}) < 120)", "legendFormat": "Sampling status", "instant": true, "range": false}]
+      "targets": [{"refId": "A", "expr": "(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"} >= 0) and on(job,instance) ((time() - (((timestamp(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}) == on(job,instance) timestamp(baby_ble_sample_age_seconds{job=\"baby-health-monitor\",instance=\"esp32s3-01\"})) - on(job,instance) baby_ble_sample_age_seconds{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}) or on(job,instance) timestamp(baby_sensor_online{job=\"baby-health-monitor\",instance=\"esp32s3-01\"}))) < 120)", "legendFormat": "Sampling status", "instant": true, "range": false}]
     },
     {
       "id": 3,
