@@ -265,7 +265,7 @@ class RemoteWriteTests(unittest.TestCase):
             self.assertEqual(dict(labels)["instance"], "i" * 63)
 
     def test_only_expected_https_grafana_push_url_is_accepted(self):
-        url = "https://prometheus-prod-18-prod-ap-southeast-0.grafana.net/api/prom/push"
+        url = "https://prometheus-test.grafana.net/api/prom/push"
         self.assertEqual(self.run_scenario("url", url), b"1\n")
         for invalid in (
             "", url.replace("https://", "http://"), url.removesuffix("/push"),

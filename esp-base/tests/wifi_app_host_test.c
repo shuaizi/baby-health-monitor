@@ -118,8 +118,8 @@ static void disconnect(uint8_t reason)
 static void get_ip(uint8_t host, uint8_t gateway)
 {
     ip_event_got_ip_t event = {0};
-    const uint8_t ip_bytes[] = {192, 168, 1, host};
-    const uint8_t gw_bytes[] = {192, 168, 1, gateway};
+    const uint8_t ip_bytes[] = {192, 0, 2, host};
+    const uint8_t gw_bytes[] = {192, 0, 2, gateway};
     memcpy(&event.ip_info.ip.addr, ip_bytes, sizeof(ip_bytes));
     memcpy(&event.ip_info.gw.addr, gw_bytes, sizeof(gw_bytes));
     event_handler(NULL, IP_EVENT, IP_EVENT_STA_GOT_IP, &event);
@@ -192,12 +192,12 @@ static void test_lifecycle(void)
     state = snapshot();
     assert(state.connected && wifi_app_is_connected());
     assert(state.connected_seconds == 3.5 && state.reconnects_total == 0);
-    const uint8_t expected_gateway[] = {192, 168, 1, 1};
+    const uint8_t expected_gateway[] = {192, 0, 2, 1};
     assert(memcmp(&state.gateway_ipv4, expected_gateway, sizeof(expected_gateway)) == 0);
     const uint32_t generation = state.connection_generation;
     char address[16];
     wifi_app_get_ip_string(address, sizeof(address));
-    assert(strcmp(address, "192.168.1.2") == 0);
+    assert(strcmp(address, "192.0.2.2") == 0);
     char short_address[5];
     wifi_app_get_ip_string(short_address, sizeof(short_address));
     assert(strcmp(short_address, "192.") == 0);

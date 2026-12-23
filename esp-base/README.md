@@ -311,8 +311,8 @@ and review that layout separately before flashing.
 
 | Option | Initial value / meaning |
 | --- | --- |
-| `CONFIG_BABY_HEALTH_CLOUD_URL` | `https://prometheus-prod-18-prod-ap-southeast-0.grafana.net/api/prom/push` |
-| `CONFIG_BABY_HEALTH_CLOUD_USERNAME` | `773082` (numeric Prometheus instance ID) |
+| `CONFIG_BABY_HEALTH_CLOUD_URL` | Empty; enter `https://<host>.grafana.net/api/prom/push` locally |
+| `CONFIG_BABY_HEALTH_CLOUD_USERNAME` | Empty; enter the numeric Prometheus instance ID locally |
 | `CONFIG_BABY_HEALTH_CLOUD_TOKEN` | Empty; enter your Cloud Access Policy token locally |
 | `CONFIG_BABY_HEALTH_CLOUD_JOB` | `baby-health-monitor` |
 | `CONFIG_BABY_HEALTH_CLOUD_INSTANCE` | `esp32s3-01`; unique and stable per board |
@@ -320,8 +320,8 @@ and review that layout separately before flashing.
 | `CONFIG_BABY_HEALTH_CLOUD_TIMEOUT_MS` | 10000 ms network timeout |
 | `CONFIG_BABY_HEALTH_CLOUD_NTP_SERVER` | `ntp.aliyun.com`; change if your network requires another NTP server |
 
-The URL/username defaults come from the supplied Grafana connection details;
-verify them in the current stack's **Prometheus / Send Metrics** settings.
+Copy the write URL and numeric username from your current stack's
+**Prometheus / Send Metrics** settings into your local configuration.
 `/api/prom` is the **query** URL, not the write URL. A recreated stack may have
 different values. An inactive/deleted stack cannot be fixed by firmware.
 

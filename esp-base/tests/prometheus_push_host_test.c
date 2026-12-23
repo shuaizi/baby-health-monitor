@@ -270,6 +270,8 @@ int main(int argc, char **argv)
     }
     if (strncmp(scenario, "invalid_", 8) == 0) {
         if (is("invalid_url")) test_cloud_url = "https://example.com/api/prom/push";
+        else if (is("invalid_empty_url")) test_cloud_url = "";
+        else if (is("invalid_empty_username")) test_cloud_username = "";
         else if (is("invalid_username")) test_cloud_username = "user:admin";
         else if (is("invalid_token")) test_cloud_token = "secret\nheader";
         else if (is("invalid_job")) test_cloud_job = "job\"injection";

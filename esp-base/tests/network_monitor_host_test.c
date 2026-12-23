@@ -249,7 +249,7 @@ static void connect_wifi(void)
     wifi.associated = true;
     wifi.connected = true;
     wifi.connection_generation = 1;
-    wifi.gateway_ipv4 = inet_addr("192.168.4.1");
+    wifi.gateway_ipv4 = inet_addr("192.0.2.1");
 }
 
 static void start_and_round(void)
@@ -348,7 +348,7 @@ static void test_gateway_change(void)
 {
     start_and_round();
     finish(0, 1, 1, 20);
-    wifi.gateway_ipv4 = inet_addr("192.168.4.254");
+    wifi.gateway_ipv4 = inet_addr("192.0.2.254");
     const network_monitor_snapshot_t old = snapshot();
     assert_unknown(&old.probes[NETWORK_PROBE_GATEWAY]);
     run_cycle();
@@ -496,7 +496,7 @@ static void test_keep_last_sample(void)
 static void test_late_gateway_result(void)
 {
     start_and_round();
-    wifi.gateway_ipv4 = inet_addr("192.168.4.254");
+    wifi.gateway_ipv4 = inet_addr("192.0.2.254");
     run_cycle();
     assert(session_count == 2); /* Old gateway probe still owns its context. */
     finish(0, 1, 1, 20);

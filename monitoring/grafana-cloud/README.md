@@ -13,7 +13,7 @@ The optional Alloy data path is:
 
 `ESP32 /metrics -> local Grafana Alloy -> HTTPS remote_write -> Grafana Cloud`
 
-Grafana Cloud cannot directly reach a board's private `192.168.*` address.
+Grafana Cloud cannot directly reach a board's private LAN address.
 Keep the board private; no router port forwarding is needed. The collector must
 remain powered on, awake, and able to reach both the board and Grafana Cloud.
 
@@ -33,8 +33,8 @@ than reusing values from the inactive instance.
 
 ## 2. Prepare local connection settings
 
-1. Confirm the board's current address from its serial log/router DHCP leases.
-   The historical address `192.168.199.164:80` is **unverified**.
+1. For Wi-Fi scraping with Alloy only, get the board's current address from
+   its serial log or your router's DHCP leases. Set it only in the local `.env`.
 2. In the active stack's Prometheus connection details, copy the remote-write
    URL (ending in `/api/prom/push`) and **numeric Prometheus username**. The
    Grafana organization name and Grafana login email are not this username.

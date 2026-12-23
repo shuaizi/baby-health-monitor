@@ -51,7 +51,8 @@ class PrometheusPushTests(unittest.TestCase):
 
 
 SCENARIOS = (
-    "empty_token", "invalid_url", "invalid_username", "invalid_token", "invalid_job",
+    "empty_token", "invalid_empty_url", "invalid_empty_username",
+    "invalid_url", "invalid_username", "invalid_token", "invalid_job",
     "invalid_instance", "invalid_ntp", "task_failure", "allocation_failure",
     "metrics_init_failure", "http_401", "http_403", "http_302", "http_400",
     "success_2xx", "retry_payload", "expired_batch", "clock_rollback", "reconnect",

@@ -141,15 +141,15 @@ menu "Baby Health Monitor"
             select LOG_DYNAMIC_LEVEL_CONTROL
             help
                 Send the same metrics as /metrics using Prometheus remote_write v1.
-                Requires Wi-Fi, working NTP, and a metrics:write Cloud Access Policy
-                token. Empty token skips startup. This is best effort: one RAM batch
+                Requires Wi-Fi, NTP, a remote_write URL, a numeric Prometheus username
+                and a metrics:write token. Empty token skips startup. One RAM batch
                 is retried for up to 5 minutes; no persistent offline queue.
 
         if BABY_HEALTH_CLOUD_PUSH_ENABLED
 
             config BABY_HEALTH_CLOUD_URL
                 string "Grafana Cloud remote_write HTTPS URL"
-                default "https://prometheus-prod-18-prod-ap-southeast-0.grafana.net/api/prom/push"
+                default ""
                 help
                     Must be the write endpoint, not the /api/prom query URL.
                     Only https://<host>.grafana.net/api/prom/push is accepted.
@@ -157,7 +157,7 @@ menu "Baby Health Monitor"
 
             config BABY_HEALTH_CLOUD_USERNAME
                 string "Grafana Cloud Prometheus username (instance ID)"
-                default "773082"
+                default ""
 
             config BABY_HEALTH_CLOUD_TOKEN
                 string "Grafana Cloud access policy token (metrics:write only)"
