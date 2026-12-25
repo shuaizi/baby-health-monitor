@@ -18,6 +18,8 @@ from remote_write import RemoteWriter
 LOG = logging.getLogger("bridge.cloud")
 INTERVAL = 60
 BATCH_SIZE = 120
+# Keep disconnected sessions separate. This is not a server-side age cutoff.
+MAX_GAP_MS = 2 * INTERVAL * 1000
 BASE = Path(__file__).resolve().parent
 DEFAULT_DB = BASE / "data" / "metrics.sqlite3"
 DEFAULT_ENV = BASE.parent / "grafana-cloud" / ".env"
@@ -132,12 +134,22 @@ class CloudPush:
         except sqlite3.Error:
             LOG.exception("SQLite 缓存写入失败，本帧未保存；请检查可用空间和权限")
 
-    async def flush(self, stop: asyncio.Event) -> int:
-        """Drain the oldest backlog first. Return the next delay in seconds."""
-        while not stop.is_set() and not self._paused:
+    async def flush(self, stop: asyncio.Event, *, final: bool = False) -> int:
+        """Drain in order. On shutdown, try one batch without bypassing backoff."""
+        if final and self._failures:
+            return INTERVAL
+        while not self._paused and (final or not stop.is_set()):
             batch = self.outbox.batch(self._retry_size)
             if not batch:
                 break
+            # A 400 can quarantine a whole request, even if only its oldest
+            # points were rejected. Never bundle a long gap into that request.
+            more = self._failures > 0 or len(batch) == BATCH_SIZE
+            for i in range(1, len(batch)):
+                if batch[i][0] - batch[i - 1][0] > MAX_GAP_MS:
+                    batch = batch[:i]
+                    more = True
+                    break
             try:
                 status = await asyncio.to_thread(self.writer.send, batch)
             except OSError:
@@ -154,16 +166,17 @@ class CloudPush:
                 LOG.error("云端返回 HTTP %d，保留缓存并暂停发送；检查地址和权限后重启", status)
                 break
 
-            retried = self._failures > 0
             self.outbox.finish(batch[-1][0], status)
             self._failures = 0
             self._retry_size = BATCH_SIZE
             if status in (400, 422):
-                LOG.error("云端拒绝一批数据 (HTTP %d)，已在 SQLite 隔离 %d 条，继续发送后续数据",
-                          status, len(batch))
+                LOG.error("HTTP %d，SQLite 隔离 %d 条，时间戳 %d..%d ms，最旧样本距今 %.0f 秒；"
+                          "请在 Grafana Cloud Usage Insights 核对写入错误",
+                          status, len(batch), batch[0][0], batch[-1][0],
+                          time.time() - batch[0][0] / 1000)
             else:
                 LOG.info("Grafana Cloud 已接受 %d 条快照 (HTTP %d)", len(batch), status)
-            if not retried and len(batch) < BATCH_SIZE:
+            if final or not more:
                 break
         return INTERVAL
 

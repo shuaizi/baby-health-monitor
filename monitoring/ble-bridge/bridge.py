@@ -727,6 +727,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                     stop_event.set()
                     try:
                         await worker
+                        # No more BLE callbacks or background requests: send
+                        # the partial minute before the Mac goes offline.
+                        await cloud.flush(stop_event, final=True)
                     finally:
                         outbox.close()
 

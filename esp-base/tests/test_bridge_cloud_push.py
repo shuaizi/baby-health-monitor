@@ -174,7 +174,7 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.out.db.execute("SELECT received_ms FROM clock_errors").fetchone(),
                          (TS - 60000,))
 
-    async def test_shutdown_does_not_flush_a_partial_minute(self):
+    async def test_shutdown_flushes_partial_minute_after_worker_stops(self):
         self.out.append(TS, SAMPLE)
         task = asyncio.create_task(self.cloud.run(BridgeState(), self.stop))
         await asyncio.sleep(0.02)
@@ -182,6 +182,50 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
         await task
         self.writer.send.assert_not_called()
         self.assertEqual(self.out.batch(), [(TS, SAMPLE)])
+        await self.cloud.flush(self.stop, final=True)
+        self.writer.send.assert_called_once_with([(TS, SAMPLE)])
+        self.assertEqual(self.out.batch(), [])
+
+    async def test_shutdown_limits_work_and_preserves_failed_batch(self):
+        self.stop.set()
+        for i in range(BATCH_SIZE + 1):
+            self.out.append(TS + i, SAMPLE)
+        await self.cloud.flush(self.stop, final=True)
+        self.writer.send.assert_called_once()
+        self.assertEqual(self.out.batch(), [(TS + BATCH_SIZE, SAMPLE)])
+        self.writer.send.side_effect = OSError("offline")
+        with self.assertLogs("bridge.cloud"):
+            await self.cloud.flush(self.stop, final=True)
+        self.assertEqual(self.out.batch(), [(TS + BATCH_SIZE, SAMPLE)])
+
+    async def test_shutdown_respects_backoff_and_auth_pause(self):
+        self.out.append(TS, SAMPLE)
+        for status in (401, 429, 503):
+            with self.subTest(status=status), self.assertLogs("bridge.cloud"):
+                writer = Mock()
+                writer.send.return_value = status
+                push = CloudPush(self.out, writer)
+                await push.flush(self.stop)
+                await push.flush(self.stop, final=True)
+                writer.send.assert_called_once()
+                self.assertEqual(self.out.batch(), [(TS, SAMPLE)])
+
+    async def test_replay_isolates_overnight_gap_and_drains_new_data_immediately(self):
+        old = [(TS + i * 5000, SAMPLE) for i in range(12)]
+        new = [(TS + 19 * 3600000 + i * 5000, SAMPLE) for i in range(3)]
+        for ts, values in old + new:
+            self.out.append(ts, values)
+        self.writer.send.side_effect = [503, 400, 200]
+        with self.assertLogs("bridge.cloud") as logs:
+            self.assertEqual(await self.cloud.flush(self.stop), 5)
+            self.assertEqual(await self.cloud.flush(self.stop), 60)
+        self.assertEqual([c.args[0] for c in self.writer.send.call_args_list], [old, old, new])
+        self.assertEqual(self.out.batch(), [])
+        self.assertEqual(self.out.db.execute(
+            "SELECT ts_ms, rejected_http FROM samples ORDER BY ts_ms"
+        ).fetchall(), [(ts, 400) for ts, _ in old])
+        self.assertIn(f"{old[0][0]}..{old[-1][0]}", str(logs.output))
+        self.assertNotIn("baby_sensor_online", str(logs.output))
 
     def test_demo_push_and_missing_credentials_refused(self):
         with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):

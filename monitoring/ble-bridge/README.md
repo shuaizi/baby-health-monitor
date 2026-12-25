@@ -82,9 +82,12 @@ python3 monitoring/ble-bridge/bridge.py
 **缓存与补传：**
 
 - 每次有效解码（包含传感器报错帧）立即写入 SQLite，时间戳是 Mac 接收时的 Unix 毫秒。每 **60 秒**通过 HTTPS Prometheus Remote Write v1 发送，默认 5 秒通知约 12 条/分钟，保留所有点而非一分钟均值。与 Alloy 每分钟抓一次最新值相比，云端样本数会增加。
-- 默认队列为 `monitoring/ble-bridge/data/metrics.sqlite3`，支持 `--db-path PATH`。按时间由旧到新、每批最多 120 条。仅 HTTP 2xx 后删除已确认的记录；不是永久存档，如需长期历史可同时启用 `--csv`。退出时未发的记录保留，下次启动优先补传。Token 可更换，但更换目标、用户或标签需另用数据库；同一数据库只运行一个发送进程。
+- 默认队列为 `monitoring/ble-bridge/data/metrics.sqlite3`，支持 `--db-path PATH`。按时间由旧到新、每批最多 120 条；相邻快照间隔超过 2 分钟时拆批，避免隔夜数据和新数据一起被拒。仅 HTTP 2xx 后删除已确认的记录；不是永久存档，如需长期历史可同时启用 `--csv`。Token 可更换，但更换目标、用户或标签需另用数据库；同一数据库只运行一个发送进程。
+- 正常退出（Ctrl+C / SIGTERM）时，停止采集并等待正在发送的请求完成，再尝试发送最多一批剩余数据；退避或暂停期间不额外请求。未发的记录保留，下次启动优先补传。强制退出、断电或系统休眠无法保证最后一批发出。
 - 断网、超时、429 或 5xx 时按 5、10、20 秒等退避，最长 300 秒。401/403 等配置错误暂停发送但继续缓存，修正后重启。HTTP 400/422 的批次保留在本地并标记拒绝，不无限重试；过旧的样本可能被云端拒绝。时钟大幅倒退时异常帧留在 `clock_errors`。缓存不自动丢弃，长时间断网或拒绝写入时请留意磁盘空间。
 - BLE 断开或数据过期时按分钟上报不可用状态，不用旧数据填补空档。电脑休眠、关机或蓝牙断开期间未收到的传感器帧无法补传。直推需要 Mac 能直接访问目标 HTTPS 地址。
+
+排查 HTTP 400：按 Bridge 日志的**请求时间**在 Grafana Explore 的 `grafanacloud-…-usage-insights` 数据源查询 `{instance_type="metrics"} |= "err-mimir-"`，对照日志里的原始毫秒时间戳。若为 `err-mimir-sample-timestamp-too-old`，该样本已超出服务端接收窗口；本地拆批阈值不是云端时限。被拒批次可能已有部分样本入库，保留原时间戳，不自动重发或改成当前时间。参见 [Grafana 写入故障排查](https://grafana.com/docs/grafana-cloud/send-data/metrics/troubleshoot/)。
 
 查看本地队列（不包含 Token）：
 
